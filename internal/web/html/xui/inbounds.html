@@ -295,11 +295,11 @@
                                 </a-col>
                             </a-row>
                         </div>
-                        <div :style="isMobile ? 'display: flex; flex-wrap: wrap; gap: 8px;' : 'display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap;'">
+                        <div :style="isMobile ? 'display: flex; flex-wrap: nowrap; gap: 6px; align-items: center;' : 'display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap;'">
                             <a-input :size="isMobile ? 'small' : ''" autofocus placeholder='{{ i18n "search" }}'
-                                     style="max-width: 250px" v-model.lazy="searchKey"></a-input>
+                                     :style="isMobile ? 'flex: 1; min-width: 0;' : 'max-width: 250px'" v-model.lazy="searchKey"></a-input>
                             <a-select v-if="nodes.length > 0" :dropdown-class-name="themeSwitcher.currentTheme"
-                                      :size="isMobile ? 'small' : ''" style="min-width: 170px;"
+                                      :size="isMobile ? 'small' : ''" :style="isMobile ? 'width: 130px; flex-shrink: 0;' : 'min-width: 170px;'"
                                       v-model="nodeFilter" @change="applyFilters">
                                 <a-select-option :value="-1">{{ i18n "pages.nodes.allNodes" }}</a-select-option>
                                 <a-select-option :value="0">{{ i18n "pages.nodes.localNode" }}</a-select-option>
