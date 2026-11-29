@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **13-Language i18n**: Added translation keys for all new upload actions and tabs across all 13 supported languages.
 
 ### 🐛 Bug Fixes & Improvements
+- **Panel and Xray CPU Usage**: Reduced repeated status, traffic, and node polling work; bounded concurrent node checks, cached slower-changing status data, processed access logs incrementally, and removed redundant Xray traffic work. Restored 5s and 10s auto-refresh choices for nodes, clients, and inbounds (15s remains the default).
 - **Nodes Page Mobile Layout**: Refined the mobile toolbar and table spacing, moved row actions into the overflow menu, removed inline IP and template badges, and aligned status badges.
 - **Remote Node Polling Load**: Reduced health and traffic polling from every 2 seconds to every 10 seconds, limited full config drift checks to once per minute unless a node is dirty or unhealthy, scoped config reads to the target node, and serialized telemetry writes with traffic commits. Skipped duplicate idle client sweeps while local Xray's per-second traffic job is active.
 - **Node Client Quota Sweep Cost**: Replaced per-client traffic queries inside quota enforcement with one batched read per sweep, shortening SQLite write transactions as the node-client count grows.

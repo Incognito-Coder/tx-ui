@@ -282,7 +282,7 @@
                                             <template v-if="isRefreshEnabled">
                                                 <a-menu-divider></a-menu-divider>
                                                 <a-menu-item-group title='{{ i18n "pages.inbounds.autoRefreshInterval" }}'>
-                                                    <a-menu-item v-for="key in [5,10,15,20,25,30,60]" :key="'interval-' + key" @click="setRefreshInterval(key * 1000)">
+                                                    <a-menu-item v-for="key in [5,10,15,30,60]" :key="'interval-' + key" @click="setRefreshInterval(key * 1000)">
                                                         <div style="display: flex; align-items: center; justify-content: space-between; min-width: 90px;">
                                                             <span>[[ key ]]s</span>
                                                             <a-icon type="check" v-if="refreshInterval === key * 1000" style="color: var(--ui-primary); font-size: 11px;"></a-icon>
@@ -737,7 +737,8 @@
             onlineClients: [],
             isRefreshEnabled: localStorage.getItem("isRefreshEnabled") === "true" ? true : false,
             refreshing: false,
-            refreshInterval: Number(localStorage.getItem("refreshInterval")) || 5000,
+            refreshInterval: Math.max(5000, Number(localStorage.getItem("refreshInterval")) || 15000),
+            _dataRefreshLoopRunning: false,
             subSettings: {
                 enable: false,
                 subTitle: '',
@@ -1646,13 +1647,19 @@
                 txtModal.show('{{ i18n "pages.inbounds.inboundData" }}', JSON.stringify(dbInbound, null, 2));
             },
             async startDataRefreshLoop() {
-                while (this.isRefreshEnabled) {
-                    try {
-                        await this.getDBInbounds();
-                    } catch (e) {
-                        console.error(e);
+                if (this._dataRefreshLoopRunning) return;
+                this._dataRefreshLoopRunning = true;
+                try {
+                    while (this.isRefreshEnabled) {
+                        try {
+                            if (!document.hidden && !this.refreshing) await this.getDBInbounds();
+                        } catch (e) {
+                            console.error(e);
+                        }
+                        await PromiseUtil.sleep(this.refreshInterval);
                     }
-                    await PromiseUtil.sleep(this.refreshInterval);
+                } finally {
+                    this._dataRefreshLoopRunning = false;
                 }
             },
             toggleRefresh() {
@@ -1663,7 +1670,7 @@
                 }
             },
             setRefreshInterval(val) {
-                this.refreshInterval = val;
+                this.refreshInterval = Math.max(5000, val);
                 this.changeRefreshInterval();
             },
             changeRefreshInterval() {
@@ -1763,6 +1770,10 @@
                 this.getDBInbounds();
             }
             this.loading(false);
+        },
+        beforeDestroy() {
+            this.isRefreshEnabled = false;
+            window.removeEventListener('resize', this.onResize);
         },
         computed: {
             total() {

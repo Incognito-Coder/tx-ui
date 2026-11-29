@@ -3,12 +3,14 @@ package job
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"os"
 	"os/exec"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
 	"x-ui/xray"
+
+	"gorm.io/gorm"
 )
 
 var (
@@ -28,8 +32,12 @@ var (
 )
 
 type CheckClientIpJob struct {
-	lastClear     int64
-	disAllowedIps []string
+	lastClear          int64
+	disAllowedIps      []string
+	accessLogOffset    int64
+	accessLogFileInfo  os.FileInfo
+	accessLogClientIPs map[string]map[string]struct{}
+	pendingLogEmails   map[string]struct{}
 }
 
 var job *CheckClientIpJob
@@ -49,13 +57,12 @@ func (j *CheckClientIpJob) Run() {
 	f2bInstalled := j.checkFail2BanInstalled()
 	isAccessLogAvailable := j.checkAccessLogAvailable(iplimitActive)
 
-	if iplimitActive {
-		if f2bInstalled && isAccessLogAvailable {
-			shouldClearAccessLog = j.processLogFile()
-		} else {
-			if !f2bInstalled {
-				logger.Warning("[LimitIP] Fail2Ban is not installed, Please install Fail2Ban from the x-ui bash menu.")
-			}
+	if iplimitActive && f2bInstalled && isAccessLogAvailable {
+		shouldClearAccessLog = j.processLogFile()
+	} else {
+		j.resetAccessLogCache()
+		if iplimitActive && !f2bInstalled {
+			logger.Warning("[LimitIP] Fail2Ban is not installed, Please install Fail2Ban from the x-ui bash menu.")
 		}
 	}
 
@@ -66,23 +73,45 @@ func (j *CheckClientIpJob) Run() {
 
 func (j *CheckClientIpJob) clearAccessLog() {
 	logAccessP, err := os.OpenFile(xray.GetAccessPersistentLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
+	defer logAccessP.Close()
 
 	accessLogPath, err := xray.GetAccessLogPath()
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
 
 	file, err := os.Open(accessLogPath)
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
+	defer file.Close()
 
 	_, err = io.Copy(logAccessP, file)
-	j.checkError(err)
-
-	logAccessP.Close()
-	file.Close()
+	if err != nil {
+		j.checkError(err)
+		return
+	}
 
 	err = os.Truncate(accessLogPath, 0)
-	j.checkError(err)
+	if err != nil {
+		j.checkError(err)
+		return
+	}
 	j.lastClear = time.Now().Unix()
+	j.resetAccessLogCache()
+}
+
+func (j *CheckClientIpJob) resetAccessLogCache() {
+	j.accessLogOffset = 0
+	j.accessLogFileInfo = nil
+	j.accessLogClientIPs = make(map[string]map[string]struct{})
+	j.pendingLogEmails = make(map[string]struct{})
 }
 
 func (j *CheckClientIpJob) hasLimitIp() bool {
@@ -115,42 +144,66 @@ func (j *CheckClientIpJob) hasLimitIp() bool {
 }
 
 func (j *CheckClientIpJob) processLogFile() bool {
-	accessLogPath, _ := xray.GetAccessLogPath()
-	file, _ := os.Open(accessLogPath)
+	accessLogPath, err := xray.GetAccessLogPath()
+	if err != nil {
+		logger.Warning("client ip job: get access log path:", err)
+		return false
+	}
+	file, err := os.Open(accessLogPath)
+	if err != nil {
+		logger.Warning("client ip job: open access log:", err)
+		return false
+	}
 	defer file.Close()
 
-	inboundClientIps := make(map[string]map[string]struct{}, 100)
+	info, err := file.Stat()
+	if err != nil {
+		logger.Warning("client ip job: stat access log:", err)
+		return false
+	}
+	if j.accessLogFileInfo == nil ||
+		!os.SameFile(j.accessLogFileInfo, info) ||
+		info.Size() < j.accessLogOffset {
+		j.resetAccessLogCache()
+	}
+	if j.accessLogClientIPs == nil {
+		j.accessLogClientIPs = make(map[string]map[string]struct{}, 100)
+	}
+	if j.pendingLogEmails == nil {
+		j.pendingLogEmails = make(map[string]struct{})
+	}
 
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := scanner.Text()
-
+	j.accessLogOffset, err = processNewAccessLogLines(file, j.accessLogOffset, info.Size(), func(line string) {
 		ipMatches := clientIPRegex.FindStringSubmatch(line)
 		if len(ipMatches) < 2 {
-			continue
+			return
 		}
 
 		ip := ipMatches[1]
-
 		if ip == "127.0.0.1" || ip == "::1" {
-			continue
+			return
 		}
 
 		emailMatches := clientEmailRegex.FindStringSubmatch(line)
 		if len(emailMatches) < 2 {
-			continue
+			return
 		}
 		email := emailMatches[1]
-
-		if _, exists := inboundClientIps[email]; !exists {
-			inboundClientIps[email] = make(map[string]struct{})
+		if _, exists := j.accessLogClientIPs[email]; !exists {
+			j.accessLogClientIPs[email] = make(map[string]struct{})
 		}
-		inboundClientIps[email][ip] = struct{}{}
+		j.accessLogClientIPs[email][ip] = struct{}{}
+		j.pendingLogEmails[email] = struct{}{}
+	})
+	if err != nil {
+		logger.Warning("client ip job: read access log:", err)
 	}
 
-	shouldCleanLog := false
-	for email, uniqueIps := range inboundClientIps {
+	j.accessLogFileInfo = info
 
+	shouldCleanLog := false
+	for email := range j.pendingLogEmails {
+		uniqueIps := j.accessLogClientIPs[email]
 		ips := make([]string, 0, len(uniqueIps))
 		for ip := range uniqueIps {
 			ips = append(ips, ip)
@@ -159,14 +212,49 @@ func (j *CheckClientIpJob) processLogFile() bool {
 
 		clientIpsRecord, err := j.getInboundClientIps(email)
 		if err != nil {
-			j.addInboundClientIps(email, ips)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				if err := j.addInboundClientIps(email, ips); err != nil {
+					logger.Warning("failed to add inbound client IPs:", err)
+					continue
+				}
+				delete(j.pendingLogEmails, email)
+				continue
+			}
+			logger.Warning("failed to get inbound client IPs:", err)
 			continue
 		}
 
-		shouldCleanLog = j.updateInboundClientIps(clientIpsRecord, email, ips) || shouldCleanLog
+		shouldClean, success := j.updateInboundClientIps(clientIpsRecord, email, ips)
+		shouldCleanLog = shouldClean || shouldCleanLog
+		if success {
+			delete(j.pendingLogEmails, email)
+		}
 	}
 
 	return shouldCleanLog
+}
+
+func processNewAccessLogLines(file *os.File, offset, size int64, processLine func(string)) (int64, error) {
+	if offset > size {
+		offset = 0
+	}
+
+	reader := bufio.NewReader(io.NewSectionReader(file, offset, size-offset))
+	processedOffset := offset
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 && line[len(line)-1] == '\n' {
+			processedOffset += int64(len(line))
+			line = strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r")
+			processLine(line)
+		}
+		if err != nil {
+			if err == io.EOF {
+				return processedOffset, nil
+			}
+			return processedOffset, err
+		}
+	}
 }
 
 func (j *CheckClientIpJob) checkFail2BanInstalled() bool {
@@ -235,34 +323,30 @@ func (j *CheckClientIpJob) getInboundClientIps(clientEmail string) (*model.Inbou
 func (j *CheckClientIpJob) addInboundClientIps(clientEmail string, ips []string) error {
 	inboundClientIps := &model.InboundClientIps{}
 	jsonIps, err := json.Marshal(ips)
-	j.checkError(err)
+	if err != nil {
+		return err
+	}
 
 	inboundClientIps.ClientEmail = clientEmail
 	inboundClientIps.Ips = string(jsonIps)
 
 	db := database.GetDB()
 	tx := db.Begin()
-
-	defer func() {
-		if err == nil {
-			tx.Commit()
-		} else {
-			tx.Rollback()
-		}
-	}()
-
-	err = tx.Save(inboundClientIps).Error
-	if err != nil {
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if err := tx.Save(inboundClientIps).Error; err != nil {
+		tx.Rollback()
 		return err
 	}
-	return nil
+	return tx.Commit().Error
 }
 
-func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.InboundClientIps, clientEmail string, ips []string) bool {
+func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.InboundClientIps, clientEmail string, ips []string) (bool, bool) {
 	jsonIps, err := json.Marshal(ips)
 	if err != nil {
 		logger.Error("failed to marshal IPs to JSON:", err)
-		return false
+		return false, false
 	}
 
 	inboundClientIps.ClientEmail = clientEmail
@@ -271,12 +355,12 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 	inbound, err := j.getInboundByEmail(clientEmail)
 	if err != nil {
 		logger.Errorf("failed to fetch inbound settings for email %s: %s", clientEmail, err)
-		return false
+		return false, false
 	}
 
 	if inbound.Settings == "" {
 		logger.Debug("wrong data:", inbound)
-		return false
+		return false, true
 	}
 
 	settings := map[string][]model.Client{}
@@ -288,7 +372,7 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 	logIpFile, err := os.OpenFile(xray.GetIPLimitLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		logger.Errorf("failed to open IP limit log file: %s", err)
-		return false
+		return false, false
 	}
 	defer logIpFile.Close()
 	log.SetOutput(logIpFile)
@@ -321,10 +405,10 @@ func (j *CheckClientIpJob) updateInboundClientIps(inboundClientIps *model.Inboun
 	err = db.Save(inboundClientIps).Error
 	if err != nil {
 		logger.Error("failed to save inboundClientIps:", err)
-		return false
+		return false, false
 	}
 
-	return shouldCleanLog
+	return shouldCleanLog, true
 }
 
 func (j *CheckClientIpJob) getInboundByEmail(clientEmail string) (*model.Inbound, error) {

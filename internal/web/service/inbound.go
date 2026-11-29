@@ -2217,16 +2217,10 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 	for email := range emailsSet {
 		emails = append(emails, email)
 	}
-	dbClientTraffics := make([]*xray.ClientTraffic, 0, len(traffics))
-	err = tx.Model(xray.ClientTraffic{}).Where("email IN (?)", emails).Find(&dbClientTraffics).Error
-	if err != nil {
-		return err
-	}
-
 	if err := s.ensureClientTrafficRowsForNodeClients(tx, emails); err != nil {
 		return err
 	}
-	dbClientTraffics = make([]*xray.ClientTraffic, 0, len(traffics))
+	dbClientTraffics := make([]*xray.ClientTraffic, 0, len(traffics))
 	err = tx.Model(xray.ClientTraffic{}).Where("email IN (?)", emails).Find(&dbClientTraffics).Error
 	if err != nil {
 		return err

@@ -1107,7 +1107,7 @@
                                                 <template v-if="isClientsRefreshEnabled">
                                                     <a-menu-divider></a-menu-divider>
                                                     <a-menu-item-group title='{{ i18n "pages.inbounds.autoRefreshInterval" }}'>
-                                                        <a-menu-item v-for="key in [5,10,15,20,25,30,60]" :key="'interval-' + key" @click="setClientsRefreshInterval(key * 1000)">
+                                                        <a-menu-item v-for="key in [5,10,15,30,60]" :key="'interval-' + key" @click="setClientsRefreshInterval(key * 1000)">
                                                             <div style="display: flex; align-items: center; justify-content: space-between; min-width: 90px;">
                                                                 <span>[[ key ]]s</span>
                                                                 <a-icon type="check" v-if="clientsRefreshInterval === key * 1000" style="color: var(--ui-primary); font-size: 11px;"></a-icon>
@@ -2355,7 +2355,7 @@
                 refreshing: false,
                 isLoadingClients: false,
                 isClientsRefreshEnabled: localStorage.getItem("clientsRefreshEnabled") === "true",
-                clientsRefreshInterval: Number(localStorage.getItem("clientsRefreshInterval")) || 10000,
+                clientsRefreshInterval: Math.max(5000, Number(localStorage.getItem("clientsRefreshInterval")) || 15000),
                 _clientsRefreshTimer: null,
                 clients: [],
                 allInbounds: [],
@@ -3832,7 +3832,7 @@
                     const loop = async () => {
                         if (!this.isClientsRefreshEnabled) return;
                         try {
-                            await this.loadAllData();
+                            if (!document.hidden) await this.loadAllData();
                         } catch (e) {
                             console.error(e);
                         }
@@ -3858,7 +3858,7 @@
                     }
                 },
                 setClientsRefreshInterval(interval) {
-                    this.clientsRefreshInterval = interval;
+                    this.clientsRefreshInterval = Math.max(5000, interval);
                     this.changeClientsRefreshInterval();
                 },
                 changeClientsRefreshInterval() {
@@ -3935,6 +3935,9 @@
                 if (this.isClientsRefreshEnabled) {
                     this.startClientsRefreshLoop();
                 }
+            },
+            beforeDestroy() {
+                this.stopClientsRefreshLoop();
             },
         });
     </script>

@@ -411,7 +411,7 @@
                                         </a-menu-item>
                                         <template v-if="isAutoRefresh">
                                             <a-menu-divider></a-menu-divider>
-                                            <a-menu-item v-for="sec in [5, 10, 30]" :key="'r-' + sec" @click="setRefreshInterval(sec * 1000)">
+                                            <a-menu-item v-for="sec in [5, 10, 15, 30, 60]" :key="'r-' + sec" @click="setRefreshInterval(sec * 1000)">
                                                 <span>[[ sec ]]s</span>
                                                 <a-icon type="check" v-if="refreshInterval === sec * 1000" style="margin-left: 8px; color: var(--ui-primary);"></a-icon>
                                             </a-menu-item>
@@ -822,7 +822,7 @@
             statusFilter: 'all',
             isMobile: window.innerWidth <= 768,
             isAutoRefresh: localStorage.getItem('nodesAutoRefresh') !== 'false',
-            refreshInterval: Number(localStorage.getItem('nodesRefreshInterval')) || 5000,
+            refreshInterval: Math.max(5000, Number(localStorage.getItem('nodesRefreshInterval')) || 15000),
             _refreshTimer: null,
             _onResize: null,
             i18nText: {
@@ -967,6 +967,7 @@
                 }
             },
             async fetchNodes(showSpinner = false) {
+                if (this.refreshing) return;
                 if (showSpinner) this.spinning = true;
                 this.refreshing = true;
                 try {
@@ -986,7 +987,7 @@
                 }
                 if (this.isAutoRefresh) {
                     this._refreshTimer = setInterval(() => {
-                        if (!this.formModal.visible) {
+                        if (!document.hidden && !this.formModal.visible && !this.refreshing) {
                             this.fetchNodes(false);
                         }
                     }, this.refreshInterval);
@@ -998,8 +999,8 @@
                 this.setupRefreshTimer();
             },
             setRefreshInterval(ms) {
-                this.refreshInterval = ms;
-                localStorage.setItem('nodesRefreshInterval', String(ms));
+                this.refreshInterval = Math.max(5000, ms);
+                localStorage.setItem('nodesRefreshInterval', String(this.refreshInterval));
                 this.setupRefreshTimer();
             },
             openAddModal() {

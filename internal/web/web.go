@@ -379,11 +379,10 @@ func (s *Server) startTask() {
 		}
 	})
 
-	// Check traffic frequently so exhausted clients are disabled with minimal
-	// overage. Skip overlapping runs because Xray traffic counters are reset
-	// after each successful collection.
+	// Xray counters accumulate until reset, so a 5s collection interval preserves
+	// exact totals while reducing per-run database work and API connection churn.
 	trafficJob := cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewXrayTrafficJob())
-	if _, err := s.cron.AddJob("@every 1s", trafficJob); err != nil {
+	if _, err := s.cron.AddJob("@every 5s", trafficJob); err != nil {
 		logger.Warning("Failed to schedule Xray traffic job:", err)
 	}
 

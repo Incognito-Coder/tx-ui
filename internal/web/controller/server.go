@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"x-ui/internal/logger"
@@ -29,6 +30,8 @@ type ServerController struct {
 	serverService  service.ServerService
 	settingService service.SettingService
 
+	statusMu          sync.RWMutex
+	statusRefreshMu   sync.Mutex
 	lastStatus        *service.Status
 	lastGetStatusTime time.Time
 
@@ -87,7 +90,19 @@ func (a *ServerController) initRouter(g *gin.RouterGroup) {
 }
 
 func (a *ServerController) refreshStatus() {
-	a.lastStatus = a.serverService.GetStatus(a.lastStatus)
+	if !a.statusRefreshMu.TryLock() {
+		return
+	}
+	defer a.statusRefreshMu.Unlock()
+
+	a.statusMu.RLock()
+	lastStatus := a.lastStatus
+	a.statusMu.RUnlock()
+
+	status := a.serverService.GetStatus(lastStatus)
+	a.statusMu.Lock()
+	a.lastStatus = status
+	a.statusMu.Unlock()
 }
 
 func (a *ServerController) getNewCert(c *gin.Context) {
@@ -111,9 +126,12 @@ func (a *ServerController) getNewmldsa65(c *gin.Context) {
 func (a *ServerController) startTask() {
 	webServer := global.GetWebServer()
 	c := webServer.GetCron()
-	c.AddFunc("@every 2s", func() {
+	c.AddFunc("@every 5s", func() {
+		a.statusMu.RLock()
+		lastGetStatusTime := a.lastGetStatusTime
+		a.statusMu.RUnlock()
 		now := time.Now()
-		if now.Sub(a.lastGetStatusTime) > time.Minute*3 {
+		if now.Sub(lastGetStatusTime) > 15*time.Second {
 			return
 		}
 		a.refreshStatus()
@@ -121,9 +139,11 @@ func (a *ServerController) startTask() {
 }
 
 func (a *ServerController) status(c *gin.Context) {
+	a.statusMu.Lock()
 	a.lastGetStatusTime = time.Now()
-
-	jsonObj(c, a.lastStatus, nil)
+	status := a.lastStatus
+	a.statusMu.Unlock()
+	jsonObj(c, status, nil)
 }
 
 func (a *ServerController) getXrayMetrics(c *gin.Context) {

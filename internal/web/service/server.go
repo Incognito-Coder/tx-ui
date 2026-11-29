@@ -53,12 +53,27 @@ var (
 	latestVersion string
 	checkErr      error
 
+	statusNetworkCache = struct {
+		sync.Mutex
+		connectionCountsUpdatedAt time.Time
+		tcpCount                  int
+		udpCount                  int
+		publicIPUpdatedAt         time.Time
+		ipv4                      string
+		ipv6                      string
+	}{}
+
 	cachedCpuCores    int
 	cachedCpuSpeedMhz float64
 	cachedLogicalPro  int
 	cachedHostName    string
 	lastHardwareCheck time.Time
 	hardwareMutex     sync.RWMutex
+)
+
+const (
+	statusConnectionCountCacheTTL = 15 * time.Second
+	statusPublicIPCacheTTL        = 5 * time.Minute
 )
 
 type ProcessState string
@@ -166,6 +181,34 @@ func getPublicIP(url string) string {
 	return conn.LocalAddr().(*stdnet.UDPAddr).IP.String()
 }
 
+func getCachedStatusNetworkMetrics(now time.Time) (tcpCount, udpCount int, ipv4, ipv6 string) {
+	statusNetworkCache.Lock()
+	defer statusNetworkCache.Unlock()
+
+	if statusNetworkCache.connectionCountsUpdatedAt.IsZero() ||
+		now.Sub(statusNetworkCache.connectionCountsUpdatedAt) >= statusConnectionCountCacheTTL {
+		var err error
+		statusNetworkCache.tcpCount, err = sys.GetTCPCount()
+		if err != nil {
+			logger.Warning("get tcp connections failed:", err)
+		}
+		statusNetworkCache.udpCount, err = sys.GetUDPCount()
+		if err != nil {
+			logger.Warning("get udp connections failed:", err)
+		}
+		statusNetworkCache.connectionCountsUpdatedAt = now
+	}
+
+	if statusNetworkCache.publicIPUpdatedAt.IsZero() ||
+		now.Sub(statusNetworkCache.publicIPUpdatedAt) >= statusPublicIPCacheTTL {
+		statusNetworkCache.ipv4 = getPublicIP("8.8.8.8:80")
+		statusNetworkCache.ipv6 = getPublicIP("[2001:4860:4860::8888]:80")
+		statusNetworkCache.publicIPUpdatedAt = now
+	}
+
+	return statusNetworkCache.tcpCount, statusNetworkCache.udpCount, statusNetworkCache.ipv4, statusNetworkCache.ipv6
+}
+
 func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 	now := time.Now()
 	status := &Status{
@@ -175,6 +218,8 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 	percents, err := cpu.Percent(0, false)
 	if err != nil {
 		logger.Warning("get cpu percent failed:", err)
+	} else if len(percents) == 0 {
+		logger.Warning("get cpu percent returned no values")
 	} else {
 		status.Cpu = percents[0]
 	}
@@ -277,18 +322,8 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		logger.Warning("can not find io counters")
 	}
 
-	status.TcpCount, err = sys.GetTCPCount()
-	if err != nil {
-		logger.Warning("get tcp connections failed:", err)
-	}
-
-	status.UdpCount, err = sys.GetUDPCount()
-	if err != nil {
-		logger.Warning("get udp connections failed:", err)
-	}
-
-	status.PublicIP.IPv4 = getPublicIP("8.8.8.8:80")
-	status.PublicIP.IPv6 = getPublicIP("[2001:4860:4860::8888]:80")
+	status.TcpCount, status.UdpCount, status.PublicIP.IPv4, status.PublicIP.IPv6 =
+		getCachedStatusNetworkMetrics(now)
 	fillGeoFileStatus := func(path string, dest *struct {
 		Exists    bool   `json:"exists"`
 		Size      uint64 `json:"size"`

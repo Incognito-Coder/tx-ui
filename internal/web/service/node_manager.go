@@ -48,11 +48,16 @@ var (
 	nodeOnlineMu      sync.RWMutex
 	nodeOnlineMap     = make(map[int][]string)
 
+	nodePollMu        sync.Mutex
+
 	// trafficPersistMu serializes traffic commits and node telemetry writes to prevent SQLite contention.
 	trafficPersistMu sync.Mutex
 )
 
-const nodeConfigDriftCheckInterval = time.Minute
+const (
+	nodeConfigDriftCheckInterval = time.Minute
+	maxConcurrentNodePolls       = 8
+)
 
 func LockTrafficPersist() {
 	trafficPersistMu.Lock()
@@ -527,6 +532,11 @@ func scaleTrafficValue(v int64, coeff float64) int64 {
 
 // PollAllNodes inspects health, auto-heals out-of-sync nodes, and collects traffic deltas concurrently.
 func PollAllNodes() {
+	if !nodePollMu.TryLock() {
+		return
+	}
+	defer nodePollMu.Unlock()
+
 	var ns NodeService
 	nodes, err := ns.GetAllNodes()
 	if err != nil || len(nodes) == 0 {
@@ -537,7 +547,7 @@ func PollAllNodes() {
 	var is InboundService
 	var osSvc OutboundService
 
-	var wg sync.WaitGroup
+	enabledNodes := make([]*model.Node, 0, len(nodes))
 	for _, n := range nodes {
 		if !n.Enable {
 			SetNodeOnlineClients(n.Id, nil)
@@ -550,14 +560,28 @@ func PollAllNodes() {
 			}
 			continue
 		}
-
-		wg.Add(1)
-		go func(nd *model.Node) {
-			defer wg.Done()
-			pollSingleNode(nd, &ns, &xs, &is, &osSvc)
-		}(n)
+		enabledNodes = append(enabledNodes, n)
 	}
-	wg.Wait()
+
+	workerCount := min(len(enabledNodes), maxConcurrentNodePolls)
+	if workerCount > 0 {
+		nodeQueue := make(chan *model.Node)
+		var wg sync.WaitGroup
+		for range workerCount {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for n := range nodeQueue {
+					pollSingleNode(n, &ns, &xs, &is, &osSvc)
+				}
+			}()
+		}
+		for _, n := range enabledNodes {
+			nodeQueue <- n
+		}
+		close(nodeQueue)
+		wg.Wait()
+	}
 
 	// When local Xray is running, XrayTrafficJob already performs this sweep every
 	// second. Repeating it here opens another write transaction and scans client
