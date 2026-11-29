@@ -10,6 +10,7 @@ import (
 
 	"x-ui/internal/amneziawg"
 	"x-ui/internal/amneziawgnet"
+	"x-ui/internal/database"
 	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
 	"x-ui/internal/node"
@@ -148,8 +149,15 @@ func (s *XrayService) buildXrayConfigForTarget(nodeId int, templateConfig string
 		s.inboundService.AddTrafficFromSource(nil, nil, false)
 	}
 
-	inbounds, err := s.inboundService.GetAllInbounds()
-	if err != nil {
+	// Node health polling rebuilds this config regularly. Query only this node's
+	// inbounds and avoid preloading ClientStats: BuildInboundConfig loads the
+	// traffic rows it needs for each selected inbound itself.
+	inboundQuery := database.GetDB().Model(&model.Inbound{}).Order("COALESCE(sort, id) ASC, id ASC")
+	if !isLocal {
+		inboundQuery = inboundQuery.Where("node_id = ?", nodeId)
+	}
+	var inbounds []*model.Inbound
+	if err := inboundQuery.Find(&inbounds).Error; err != nil {
 		return nil, err
 	}
 

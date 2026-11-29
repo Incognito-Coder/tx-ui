@@ -30,7 +30,7 @@ type NodeClientService struct{}
 type ClientDetail struct {
 	model.NodeClient
 	Links   []model.NodeClientLink `json:"links"`
-	Traffic *xray.ClientTraffic   `json:"traffic"`
+	Traffic *xray.ClientTraffic    `json:"traffic"`
 	Devices []model.ClientDevice   `json:"devices"`
 }
 
@@ -1765,6 +1765,9 @@ func (s *NodeClientService) disableExhaustedWithSession(db *gorm.DB, callerHS *H
 	now := time.Now().Unix() * 1000
 	var clientsToDisable []*model.NodeClient
 	ncByID := make(map[int]*model.NodeClient, len(nodeClients))
+	quotaCandidates := make([]*model.NodeClient, 0, len(nodeClients))
+	quotaNodeClientIDs := make([]int, 0, len(nodeClients))
+	quotaEmails := make([]string, 0, len(nodeClients))
 
 	for _, nc := range nodeClients {
 		ncByID[nc.Id] = nc
@@ -1775,21 +1778,63 @@ func (s *NodeClientService) disableExhaustedWithSession(db *gorm.DB, callerHS *H
 			shouldDisable = true
 		}
 
-		// Check traffic quota
-		if !shouldDisable && nc.TotalGB > 0 {
-			aggregated, err := s.GetAggregatedTraffic(nc.Id, db)
-			if err != nil {
-				logger.Warningf("Failed to get aggregated traffic for NodeClient %d: %v", nc.Id, err)
-				continue
-			}
-			totalUsed := aggregated.Up + aggregated.Down
-			if totalUsed >= nc.TotalGB {
-				shouldDisable = true
-			}
-		}
-
 		if shouldDisable {
 			clientsToDisable = append(clientsToDisable, nc)
+		} else if nc.TotalGB > 0 {
+			quotaCandidates = append(quotaCandidates, nc)
+			quotaNodeClientIDs = append(quotaNodeClientIDs, nc.Id)
+			quotaEmails = append(quotaEmails, strings.ToLower(nc.Email))
+		}
+	}
+
+	// Aggregate all quota candidates in one read instead of issuing a NodeClient
+	// lookup plus a traffic lookup for every client while this write transaction
+	// is open. Preserve GetAggregatedTraffic's max-per-direction and email-match
+	// semantics by tracking both node_client_id and case-folded email.
+	if len(quotaCandidates) > 0 {
+		var trafficRows []xray.ClientTraffic
+		err := db.Model(&xray.ClientTraffic{}).
+			Select("node_client_id, email, up, down").
+			Where("node_client_id IN ? OR LOWER(email) IN ?", quotaNodeClientIDs, quotaEmails).
+			Find(&trafficRows).Error
+		if err != nil {
+			logger.Warningf("Failed to aggregate NodeClient traffic for quota checks: %v", err)
+		} else {
+			type trafficUsage struct {
+				up   int64
+				down int64
+			}
+			maxUsage := func(current trafficUsage, row xray.ClientTraffic) trafficUsage {
+				if row.Up > current.up {
+					current.up = row.Up
+				}
+				if row.Down > current.down {
+					current.down = row.Down
+				}
+				return current
+			}
+			usageByNodeClient := make(map[int]trafficUsage, len(quotaCandidates))
+			usageByEmail := make(map[string]trafficUsage, len(quotaCandidates))
+			for _, row := range trafficRows {
+				if row.NodeClientId != nil {
+					id := *row.NodeClientId
+					usageByNodeClient[id] = maxUsage(usageByNodeClient[id], row)
+				}
+				email := strings.ToLower(row.Email)
+				usageByEmail[email] = maxUsage(usageByEmail[email], row)
+			}
+			for _, nc := range quotaCandidates {
+				usage := usageByNodeClient[nc.Id]
+				if emailUsage := usageByEmail[strings.ToLower(nc.Email)]; emailUsage.up > usage.up {
+					usage.up = emailUsage.up
+				}
+				if emailUsage := usageByEmail[strings.ToLower(nc.Email)]; emailUsage.down > usage.down {
+					usage.down = emailUsage.down
+				}
+				if usage.up+usage.down >= nc.TotalGB {
+					clientsToDisable = append(clientsToDisable, nc)
+				}
+			}
 		}
 	}
 

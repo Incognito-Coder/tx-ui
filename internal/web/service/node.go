@@ -287,6 +287,9 @@ func (s *NodeService) AddNodeTraffic(nodeId int, up, down int64) error {
 	if nodeId <= 0 || (up == 0 && down == 0) {
 		return nil
 	}
+	LockTrafficPersist()
+	defer UnlockTrafficPersist()
+
 	db := database.GetDB()
 	return database.ExecWithRetry(3, func() error {
 		return db.Model(&model.Node{}).Where("id = ?", nodeId).Updates(map[string]interface{}{
@@ -300,6 +303,9 @@ func (s *NodeService) UpdateNodeStatus(nodeId int, fields map[string]interface{}
 	if nodeId <= 0 || len(fields) == 0 {
 		return nil
 	}
+	LockTrafficPersist()
+	defer UnlockTrafficPersist()
+
 	db := database.GetDB()
 	return database.ExecWithRetry(3, func() error {
 		return db.Model(&model.Node{}).Where("id = ?", nodeId).Updates(fields).Error

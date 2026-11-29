@@ -34,21 +34,25 @@ type cachedNodeClient struct {
 }
 
 var (
-	nodeClientMu    sync.RWMutex
-	nodeClients     = make(map[int]*cachedNodeClient)
-	nodeOpLocksMu   sync.Mutex
-	nodeOpLocks     = make(map[int]*sync.Mutex)
-	nodeDirtyMu     sync.Mutex
-	nodeDirty       = make(map[int]uint64)
-	nodeForceSync   = make(map[int]uint64)
-	nodeAckMu       sync.Mutex
-	nodeAckBatchIDs = make(map[int]string)
-	nodeOnlineMu    sync.RWMutex
-	nodeOnlineMap   = make(map[int][]string)
+	nodeClientMu      sync.RWMutex
+	nodeClients       = make(map[int]*cachedNodeClient)
+	nodeOpLocksMu     sync.Mutex
+	nodeOpLocks       = make(map[int]*sync.Mutex)
+	nodeDirtyMu       sync.Mutex
+	nodeDirty         = make(map[int]uint64)
+	nodeForceSync     = make(map[int]uint64)
+	nodeConfigCheckMu sync.Mutex
+	nodeConfigCheckAt = make(map[int]time.Time)
+	nodeAckMu         sync.Mutex
+	nodeAckBatchIDs   = make(map[int]string)
+	nodeOnlineMu      sync.RWMutex
+	nodeOnlineMap     = make(map[int][]string)
 
-	// trafficPersistMu serializes local and remote traffic DB commits to prevent SQLite contention.
+	// trafficPersistMu serializes traffic commits and node telemetry writes to prevent SQLite contention.
 	trafficPersistMu sync.Mutex
 )
+
+const nodeConfigDriftCheckInterval = time.Minute
 
 func LockTrafficPersist() {
 	trafficPersistMu.Lock()
@@ -114,6 +118,19 @@ func clearNodeSyncStateIfUnchanged(nodeId int, dirtyGen, forceGen uint64) {
 	nodeDirtyMu.Unlock()
 }
 
+func nodeConfigDriftCheckDue(nodeId int) bool {
+	nodeConfigCheckMu.Lock()
+	defer nodeConfigCheckMu.Unlock()
+	checkedAt, ok := nodeConfigCheckAt[nodeId]
+	return !ok || time.Since(checkedAt) >= nodeConfigDriftCheckInterval
+}
+
+func markNodeConfigChecked(nodeId int) {
+	nodeConfigCheckMu.Lock()
+	nodeConfigCheckAt[nodeId] = time.Now()
+	nodeConfigCheckMu.Unlock()
+}
+
 func isNodeDirty(nodeId int) bool {
 	nodeDirtyMu.Lock()
 	defer nodeDirtyMu.Unlock()
@@ -169,6 +186,9 @@ func GetRemoteOnlineClients() []string {
 func CleanupNodeRuntime(nodeId int) {
 	ResetNodeClientCache(nodeId)
 	clearNodeDirty(nodeId)
+	nodeConfigCheckMu.Lock()
+	delete(nodeConfigCheckAt, nodeId)
+	nodeConfigCheckMu.Unlock()
 	SetNodeOnlineClients(nodeId, nil)
 	nodeAckMu.Lock()
 	delete(nodeAckBatchIDs, nodeId)
@@ -372,6 +392,7 @@ func SyncNode(nodeId int, force bool) error {
 	}
 
 	clearNodeSyncStateIfUnchanged(n.Id, dirtyGen, forceGen)
+	markNodeConfigChecked(n.Id)
 	_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
 		"status":         "connected",
 		"status_message": "",
@@ -442,6 +463,7 @@ func HotSyncNode(nodeId int, ops []node.HotSyncOp) {
 		MarkNodeDirty(nodeId)
 		return
 	}
+	markNodeConfigChecked(n.Id)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	var resp node.HotSyncResponse
@@ -574,11 +596,18 @@ func pollSingleNode(n *model.Node, ns *NodeService, xs *XrayService, is *Inbound
 		return
 	}
 
-	_, _, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
-	if hashErr == nil && (isNodeDirty(n.Id) || isNodeForceSync(n.Id) || !health.XrayRunning || health.ConfigHash != expectedHash) {
-		if syncErr := SyncNode(n.Id, !health.XrayRunning); syncErr != nil {
-			logger.Debugf("pollSingleNode SyncNode(%d) failed: %v", n.Id, syncErr)
-			return
+	dirty := isNodeDirty(n.Id)
+	forceSync := isNodeForceSync(n.Id)
+	if dirty || forceSync || !health.XrayRunning || health.ConfigHash == "" || nodeConfigDriftCheckDue(n.Id) {
+		_, _, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
+		if hashErr == nil {
+			markNodeConfigChecked(n.Id)
+			if dirty || forceSync || !health.XrayRunning || health.ConfigHash != expectedHash {
+				if syncErr := SyncNode(n.Id, !health.XrayRunning); syncErr != nil {
+					logger.Debugf("pollSingleNode SyncNode(%d) failed: %v", n.Id, syncErr)
+					return
+				}
+			}
 		}
 	}
 
