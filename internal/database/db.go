@@ -45,6 +45,7 @@ func initModels() error {
 		&model.NodeClient{},
 		&model.NodeClientLink{},
 		&model.ClientDevice{},
+		&model.Node{},
 	}
 	for _, model := range models {
 		if err := db.AutoMigrate(model); err != nil {

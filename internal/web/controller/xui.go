@@ -26,6 +26,7 @@ func (a *XUIController) initRouter(g *gin.RouterGroup) {
 	g.GET("/", a.index)
 	g.GET("/inbounds", a.inbounds)
 	g.GET("/clients", a.clients)
+	g.GET("/nodes", a.nodes)
 	g.GET("/settings", a.settings)
 	g.GET("/xray", a.xraySettings)
 	g.GET("/docs", a.docs)
@@ -45,6 +46,15 @@ func (a *XUIController) inbounds(c *gin.Context) {
 
 func (a *XUIController) clients(c *gin.Context) {
 	html(c, "clients.html", "pages.clients.title", nil)
+}
+
+func (a *XUIController) nodes(c *gin.Context) {
+	user := session.GetLoginUser(c)
+	if user != nil && !user.IsAdmin() {
+		render403(c, "pages.forbidden.settingsDenied")
+		return
+	}
+	html(c, "nodes.html", "pages.nodes.title", nil)
 }
 
 func (a *XUIController) settings(c *gin.Context) {

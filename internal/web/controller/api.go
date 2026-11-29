@@ -13,6 +13,7 @@ type APIController struct {
 	inboundController    *InboundController
 	serverController     *ServerController
 	nodeClientController *NodeClientController
+	nodeController       *NodeController
 	settingController    *SettingController
 	Tgbot                service.Tgbot
 }
@@ -47,6 +48,10 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 	// Clients API
 	clients := api.Group("/clients")
 	a.nodeClientController = NewNodeClientController(clients)
+
+	// Nodes API
+	nodes := api.Group("/nodes")
+	a.nodeController = NewNodeController(nodes)
 
 	// Setting API
 	a.settingController = NewSettingController(api)

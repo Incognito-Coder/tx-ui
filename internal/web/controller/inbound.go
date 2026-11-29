@@ -153,6 +153,9 @@ func (a *InboundController) addInbound(c *gin.Context) {
 	} else {
 		inbound.Tag = fmt.Sprintf("inbound-%v:%v", inbound.Listen, inbound.Port)
 	}
+	if inbound.NodeId > 0 {
+		inbound.Tag = fmt.Sprintf("inbound-n%d-%s", inbound.NodeId, strings.TrimPrefix(inbound.Tag, "inbound-"))
+	}
 
 	needRestart := false
 	inbound, needRestart, err = a.inboundService.AddInbound(inbound)
@@ -408,7 +411,15 @@ func (a *InboundController) resetAllClientTraffics(c *gin.Context) {
 		jsonMsg(c, "Something went wrong!", err)
 		return
 	} else {
-		a.xrayService.SetToNeedRestart()
+		needLocalRestart := true
+		if id > 0 {
+			if ib, err2 := a.inboundService.GetInbound(id); err2 == nil && ib != nil && ib.NodeId > 0 {
+				needLocalRestart = false
+			}
+		}
+		if needLocalRestart {
+			a.xrayService.SetToNeedRestart()
+		}
 	}
 	jsonMsg(c, "All traffic from the client has been reset.", nil)
 }
@@ -435,6 +446,9 @@ func (a *InboundController) importInbound(c *gin.Context) {
 		inbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
 	} else {
 		inbound.Tag = fmt.Sprintf("inbound-%v:%v", inbound.Listen, inbound.Port)
+	}
+	if inbound.NodeId > 0 {
+		inbound.Tag = fmt.Sprintf("inbound-n%d-%s", inbound.NodeId, strings.TrimPrefix(inbound.Tag, "inbound-"))
 	}
 
 	for index := range inbound.ClientStats {

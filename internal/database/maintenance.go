@@ -525,6 +525,7 @@ func ImportSQLiteToPostgres(sqlitePath string) error {
 		&model.NodeClient{},
 		&model.NodeClientLink{},
 		&model.ClientDevice{},
+		&model.Node{},
 	}
 	for _, m := range sourceModels {
 		_ = srcDB.AutoMigrate(m)
@@ -536,6 +537,7 @@ func ImportSQLiteToPostgres(sqlitePath string) error {
 			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.ClientDevice{})
 			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.NodeClientLink{})
 			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.NodeClient{})
+			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.Node{})
 			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&xray.ClientTraffic{})
 			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.InboundClientIps{})
 			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.OutboundTraffics{})
@@ -646,8 +648,16 @@ func ImportSQLiteToPostgres(sqlitePath string) error {
 				}
 			}
 
+			// Copy Node
+			var nodes []model.Node
+			if err := srcDB.Find(&nodes).Error; err == nil && len(nodes) > 0 {
+				if err := tx.Create(&nodes).Error; err != nil {
+					return fmt.Errorf("failed to import nodes: %w", err)
+				}
+			}
+
 			// Sync sequences in PostgreSQL
-			tablesWithSeq := []string{"users", "inbounds", "settings", "client_traffics", "outbound_traffics", "inbound_client_ips", "history_of_seeders", "node_clients", "node_client_links", "client_devices"}
+			tablesWithSeq := []string{"users", "inbounds", "settings", "client_traffics", "outbound_traffics", "inbound_client_ips", "history_of_seeders", "node_clients", "node_client_links", "client_devices", "nodes"}
 			for _, t := range tablesWithSeq {
 				_ = tx.Exec(fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', 'id'), coalesce(max(id), 1), max(id) IS NOT NULL) FROM \"%s\";", t, t)).Error
 			}
@@ -685,6 +695,7 @@ func ExportPostgresToSQLite(targetPath string) error {
 		&model.NodeClient{},
 		&model.NodeClientLink{},
 		&model.ClientDevice{},
+		&model.Node{},
 	}
 	for _, m := range models {
 		if err := dstDB.AutoMigrate(m); err != nil {
@@ -696,6 +707,10 @@ func ExportPostgresToSQLite(targetPath string) error {
 	var users []model.User
 	if err := db.Find(&users).Error; err == nil && len(users) > 0 {
 		_ = dstDB.Create(&users).Error
+	}
+	var nodes []model.Node
+	if err := db.Find(&nodes).Error; err == nil && len(nodes) > 0 {
+		_ = dstDB.Create(&nodes).Error
 	}
 	var inbounds []model.Inbound
 	if err := db.Find(&inbounds).Error; err == nil && len(inbounds) > 0 {

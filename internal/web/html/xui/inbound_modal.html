@@ -140,6 +140,9 @@
             get datepicker() {
                 return app.datepicker;
             },
+            get nodes() {
+                return (typeof app !== 'undefined' && Array.isArray(app.nodes)) ? app.nodes : [];
+            },
             get delayedExpireDays() {
                 return this.client && this.client.expiryTime < 0 ? this.client.expiryTime / -86400000 : 0;
             },
@@ -153,9 +156,12 @@
             },
             set externalProxy(value) {
                 if (value) {
+                    const defaultHost = (inModal.dbInbound.nodeId > 0 && !ObjectUtil.isEmpty(inModal.dbInbound.nodeAddress))
+                        ? inModal.dbInbound.nodeAddress
+                        : window.location.hostname;
                     inModal.inbound.stream.externalProxy = [new ExternalProxy(
                         "same",
-                        window.location.hostname,
+                        defaultHost,
                         inModal.inbound.port,
                         ""
                     )];
@@ -165,6 +171,11 @@
             }
         },
         methods: {
+            onNodeChange(val) {
+                const n = this.nodes.find(item => item.id === val);
+                this.dbInbound.nodeAddress = n ? (n.address || '') : '';
+                this.dbInbound.nodeName = n ? (n.name || '') : '';
+            },
             ensureRowTls(row) {
                 if (row.forceTls === 'tls') {
                     if (!row.tlsSettings) {

@@ -19,8 +19,10 @@ func (j *XrayTrafficJob) Run() {
 	if !j.xrayService.IsXrayRunning() || j.xrayService.IsXrayRestarting() {
 		return
 	}
+	service.LockTrafficPersist()
 	traffics, clientTraffics, err := j.xrayService.GetXrayTraffic()
 	if err != nil {
+		service.UnlockTrafficPersist()
 		return
 	}
 	err, needRestart0 := j.inboundService.AddTraffic(traffics, clientTraffics)
@@ -31,11 +33,14 @@ func (j *XrayTrafficJob) Run() {
 	if err != nil {
 		logger.Warning("add outbound traffic failed:", err)
 	}
+	service.UnlockTrafficPersist()
+
 	if needRestart0 || needRestart1 {
 		logger.Info("Restarting Xray immediately to disconnect exhausted or expired clients")
 		if err := j.xrayService.RestartXray(true); err != nil {
 			logger.Error("Failed to restart Xray immediately:", err)
 			j.xrayService.SetToNeedRestart()
 		}
+		go service.SyncAllEnabledNodes(false)
 	}
 }

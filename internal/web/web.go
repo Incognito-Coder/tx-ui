@@ -387,6 +387,14 @@ func (s *Server) startTask() {
 		logger.Warning("Failed to schedule Xray traffic job:", err)
 	}
 
+	// Poll remote nodes concurrently (health, auto config sync, and traffic deltas) every 2s
+	nodeMonitorJob := cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewNodeMonitorJob())
+	if _, err := s.cron.AddJob("@every 2s", nodeMonitorJob); err != nil {
+		logger.Warning("Failed to schedule Node monitor job:", err)
+	} else {
+		go job.NewNodeMonitorJob().Run()
+	}
+
 	// check and restart core as user defined hour
 	xRayCronJob, err := s.settingService.GetXrayRebootTime()
 	if err == nil && xRayCronJob != 0 {

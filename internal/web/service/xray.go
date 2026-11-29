@@ -12,6 +12,7 @@ import (
 	"x-ui/internal/amneziawgnet"
 	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
+	"x-ui/internal/node"
 	"x-ui/internal/util/common"
 	"x-ui/internal/util/json_util"
 	"x-ui/xray"
@@ -101,48 +102,81 @@ func (s *XrayService) GetXrayConfig() (*xray.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.buildXrayConfigForTarget(0, templateConfig, true)
+}
 
-	xrayConfig := &xray.Config{}
-	err = json.Unmarshal([]byte(templateConfig), xrayConfig)
+// GetXrayConfigForNode builds the Xray configuration JSON and canonical SHA-256 hash
+// scoped strictly to inbounds belonging to nodeId.
+func (s *XrayService) GetXrayConfigForNode(nodeId int, n *model.Node) (*xray.Config, []byte, string, error) {
+	templateConfig := xrayTemplateConfig
+	if n != nil {
+		if n.XrayConfigTemplate != "" {
+			templateConfig = n.XrayConfigTemplate
+		} else if n.UsePanelTemplate {
+			if panelTpl, err := s.settingService.GetXrayConfigTemplate(); err == nil && panelTpl != "" {
+				templateConfig = panelTpl
+			}
+		}
+	}
+
+	cfg, err := s.buildXrayConfigForTarget(nodeId, templateConfig, false)
 	if err != nil {
+		return nil, nil, "", err
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return cfg, raw, node.ConfigHash(raw), nil
+}
+
+func (s *XrayService) buildXrayConfigForTarget(nodeId int, templateConfig string, isLocal bool) (*xray.Config, error) {
+	xrayConfig := &xray.Config{}
+	if err := json.Unmarshal([]byte(templateConfig), xrayConfig); err != nil {
 		return nil, err
 	}
+	var err error
 	xrayConfig.OutboundConfigs, err = normalizeLegacyOutbounds(xrayConfig.OutboundConfigs)
 	if err != nil {
 		return nil, err
 	}
 
-	err = s.xraySettingService.ensureLocalLogFile(xrayConfig, false)
-	if err != nil {
-		return nil, err
+	if isLocal {
+		if err = s.xraySettingService.ensureLocalLogFile(xrayConfig, false); err != nil {
+			return nil, err
+		}
+		s.inboundService.AddTrafficFromSource(nil, nil, false)
 	}
-
-	s.inboundService.AddTraffic(nil, nil)
 
 	inbounds, err := s.inboundService.GetAllInbounds()
 	if err != nil {
 		return nil, err
 	}
+
+	nodeInbounds := make([]*model.Inbound, 0, len(inbounds))
 	for _, inbound := range inbounds {
-		if !inbound.Enable {
+		if !inbound.Enable || inbound.NodeId != nodeId {
 			continue
 		}
+		nodeInbounds = append(nodeInbounds, inbound)
 		if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG {
 			continue
 		}
 		inboundConfig, err := s.inboundService.BuildInboundConfig(inbound)
 		if err != nil {
-			logger.Warningf("GetXrayConfig: BuildInboundConfig failed for inbound %d: %v", inbound.Id, err)
+			logger.Warningf("GetXrayConfig(node=%d): BuildInboundConfig failed for inbound %d: %v", nodeId, inbound.Id, err)
 			continue
 		}
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
 	}
 
-	if err := injectAmneziawgnetSocks(xrayConfig, inbounds); err != nil {
-		logger.Warningf("GetXrayConfig: injectAmneziawgnetSocks failed: %v", err)
-	}
-	if err := injectMtprotoEgress(xrayConfig, inbounds); err != nil {
-		logger.Warningf("GetXrayConfig: injectMtprotoEgress failed: %v", err)
+	if isLocal {
+		if err := injectAmneziawgnetSocks(xrayConfig, nodeInbounds); err != nil {
+			logger.Warningf("GetXrayConfig: injectAmneziawgnetSocks failed: %v", err)
+		}
+		if err := injectMtprotoEgress(xrayConfig, nodeInbounds); err != nil {
+			logger.Warningf("GetXrayConfig: injectMtprotoEgress failed: %v", err)
+		}
 	}
 	if err := transformAmneziaWGOutbounds(xrayConfig); err != nil {
 		logger.Warningf("GetXrayConfig: transformAmneziaWGOutbounds failed: %v", err)

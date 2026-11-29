@@ -42,8 +42,35 @@ func NewSubService(showInfo bool, remarkModel string) *SubService {
 	}
 }
 
+func (s *SubService) getNodeHostMap() map[int]string {
+	nodeHosts := make(map[int]string)
+	var nodes []model.Node
+	if err := database.GetDB().Select("id, address").Find(&nodes).Error; err == nil {
+		for _, n := range nodes {
+			if n.Id > 0 && strings.TrimSpace(n.Address) != "" {
+				nodeHosts[n.Id] = strings.TrimSpace(n.Address)
+			}
+		}
+	}
+	return nodeHosts
+}
+
+func (s *SubService) resolveInboundAddress(inbound *model.Inbound, baseHost string, nodeHosts map[int]string) string {
+	if inbound != nil && inbound.NodeId > 0 {
+		if nodeHosts != nil {
+			if addr := strings.TrimSpace(nodeHosts[inbound.NodeId]); addr != "" {
+				return addr
+			}
+		}
+		var n model.Node
+		if err := database.GetDB().Select("id, address").First(&n, inbound.NodeId).Error; err == nil && strings.TrimSpace(n.Address) != "" {
+			return strings.TrimSpace(n.Address)
+		}
+	}
+	return baseHost
+}
+
 func (s *SubService) GetSubs(subId string, host string) ([]string, string, []string, error) {
-	s.address = host
 	var result []string
 	var header string
 	var traffic xray.ClientTraffic
@@ -59,16 +86,19 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 		return nil, "", nil, common.NewError("No inbounds found with ", subId)
 	}
 
-	if s.remarkModel == "" {
-		s.remarkModel, _ = s.settingService.GetRemarkModel()
-		if s.remarkModel == "" {
-			s.remarkModel = "-ieo"
+	remarkModel := s.remarkModel
+	if remarkModel == "" {
+		remarkModel, _ = s.settingService.GetRemarkModel()
+		if remarkModel == "" {
+			remarkModel = "-ieo"
 		}
 	}
-	s.datepicker, err = s.settingService.GetDatepicker()
+	datepicker, err := s.settingService.GetDatepicker()
 	if err != nil {
-		s.datepicker = "gregorian"
+		datepicker = "gregorian"
 	}
+	nodeHosts := s.getNodeHostMap()
+
 	for _, inbound := range inbounds {
 		clients, err := s.getClients(inbound)
 		if err != nil {
@@ -85,13 +115,18 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 				inbound.StreamSettings = streamSettings
 			}
 		}
+		localSvc := *s
+		localSvc.remarkModel = remarkModel
+		localSvc.datepicker = datepicker
+		localSvc.address = localSvc.resolveInboundAddress(inbound, host, nodeHosts)
+
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
-				link := s.getLink(inbound, client.Email)
+				link := localSvc.getLink(inbound, client.Email)
 				if link != "" {
 					result = append(result, link)
 				}
-				clientTraffics = append(clientTraffics, s.getClientTraffics(inbound.ClientStats, client.Email))
+				clientTraffics = append(clientTraffics, localSvc.getClientTraffics(inbound.ClientStats, client.Email))
 				emails = append(emails, client.Email)
 			}
 		}
@@ -275,17 +310,16 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 	} else if host, _, err := net.SplitHostPort(subDomain); err == nil {
 		subDomain = host
 	}
-	s.address = strings.TrimSpace(subDomain)
+	baseHost := strings.TrimSpace(subDomain)
 
 	// 2. Set remark model and datepicker
 	remarkModel, err := s.settingService.GetRemarkModel()
 	if err != nil || remarkModel == "" {
 		remarkModel = "-ieo"
 	}
-	s.remarkModel = remarkModel
-	s.datepicker, _ = s.settingService.GetDatepicker()
-	if s.datepicker == "" {
-		s.datepicker = "gregorian"
+	datepicker, _ := s.settingService.GetDatepicker()
+	if datepicker == "" {
+		datepicker = "gregorian"
 	}
 
 	// 3. Find client canonical email and subId (if any)
@@ -332,7 +366,7 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 		subKeyFile, _ := s.settingService.GetSubKeyFile()
 		subCertFile, _ := s.settingService.GetSubCertFile()
 		subTLS := subKeyFile != "" && subCertFile != ""
-		domain := s.address
+		domain := baseHost
 		if subTLS {
 			subURI = "https://"
 		} else {
@@ -352,7 +386,8 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 		result = append(result, subURI+subPath+subId)
 	}
 
-	// 6. Generate direct proxy links for each inbound
+	// 6. Generate direct proxy links for each inbound (resolving remote Node address if NodeId > 0)
+	nodeHosts := s.getNodeHostMap()
 	for _, inbound := range inbounds {
 		clients, err := s.getClients(inbound)
 		if err != nil || len(clients) == 0 {
@@ -366,9 +401,13 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 				inbound.StreamSettings = streamSettings
 			}
 		}
+		localSvc := *s
+		localSvc.remarkModel = remarkModel
+		localSvc.datepicker = datepicker
+		localSvc.address = localSvc.resolveInboundAddress(inbound, baseHost, nodeHosts)
 		for _, c := range clients {
 			if strings.EqualFold(c.Email, canonicalEmail) {
-				link := s.getLink(inbound, c.Email)
+				link := localSvc.getLink(inbound, c.Email)
 				if link != "" {
 					result = append(result, link)
 				}
@@ -458,7 +497,7 @@ func (s *SubService) getLink(inbound *model.Inbound, email string) string {
 
 func (s *SubService) genMasqueLink(inbound *model.Inbound, email string) string {
 	address := s.address
-	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" {
+	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
 	}
 	if inbound.Protocol != model.Masque {
@@ -692,7 +731,7 @@ func (s *SubService) genWireguardLink(inbound *model.Inbound, email string) stri
 	}
 
 	address := s.address
-	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" {
+	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
 	}
 
@@ -825,7 +864,7 @@ func (s *SubService) genMtprotoLink(inbound *model.Inbound, email string) string
 	}
 
 	address := s.address
-	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" {
+	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
 	}
 
@@ -1031,7 +1070,7 @@ func (s *SubService) genAmneziaWGLink(inbound *model.Inbound, email string) stri
 	server := parsed.Server
 
 	address := s.address
-	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" {
+	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
 	}
 
@@ -1079,7 +1118,7 @@ func (s *SubService) genAmneziaWGLink(inbound *model.Inbound, email string) stri
 
 func (s *SubService) genHysteriaLink(inbound *model.Inbound, email string) string {
 	address := s.address
-	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" {
+	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
 	}
 	if inbound.Protocol != model.Hysteria {

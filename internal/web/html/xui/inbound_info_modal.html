@@ -21,6 +21,12 @@
                         <a-tag color="purple">[[ dbInbound.protocol ]]</a-tag>
                     </td>
                 </tr>
+                <tr v-if="dbInbound.nodeId > 0 || dbInbound.nodeName">
+                    <td>{{ i18n "pages.nodes.node" }}</td>
+                    <td>
+                        <a-tag color="cyan">[[ dbInbound.nodeName || ('#' + dbInbound.nodeId) ]]</a-tag>
+                    </td>
+                </tr>
                 <tr>
                     <td>{{ i18n "pages.inbounds.address" }}</td>
                     <td>

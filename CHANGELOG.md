@@ -5,9 +5,15 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v0.9.9] - 2026-11-27
+## [v0.9.9] - 2026-11-29
 
 ### 🚀 Features & Enhancements
+- **Remote Nodes & External Inbounds (Multi-Server Architecture)**:
+  - **Centralized Control Plane + Remote Traffic Exit**: Assign any inbound to execute on an external node server while keeping all client records, quotas, expirations, online limits, and subscriptions centralized on the main panel (`internal/database/model`, `internal/web/service/node.go`).
+  - **Standalone `x-ui node` Agent (`cmd/node.go`, `internal/node/`)**: Lightweight node daemon secured with panel-generated pinned ECDSA TLS certificates and per-node Bearer tokens, managing remote Xray lifecycle, incremental config sync, health telemetry (CPU, RAM, uptime, Xray version/state), live log streaming, and traffic delta reporting.
+  - **One-Click Node Setup (`systemd` & OpenWrt `procd`)**: Built-in install script generator with automatic environment setup (`/etc/x-ui/x-ui-node.env`), per-node traffic usage coefficient multipliers (`0.5x`, `1x`, `1.5x`, `2x`, custom), and either panel-inherited or per-node validated Xray JSON templates.
+  - **Live Sync, Traffic Aggregation & Subscriptions**: Automatic `HotSyncSession` config pushes on inbound/client mutations, background `NodeMonitorJob` health & traffic collection, and automatic node host substitution in client links and `/sub` endpoints (`internal/sub`).
+  - **Nodes Management UI & 13-Language Localization**: New `/panel/nodes` page (`nodes.html`) featuring cluster KPI cards, status filter pills, empty-state onboarding, click-to-copy endpoints, CPU/RAM usage bars, searchable node logs modal, inbound node selector (`dbinbound.js`, `inbounds.html`), and full translations across all 13 supported locales.
 - **Full OpenWrt & `musl` libc Router Support**:
   - **Static `musl` Release Binaries & Build Tooling**: Updated `.github/workflows/release.yml`, `build.sh`, and `build.ps1` to cross-compile Linux release binaries statically against `musl` (`cross-tools/musl-cross` toolchains with `CGO_CFLAGS="-D_LARGEFILE64_SOURCE"`, `-linkmode external -extldflags '-static'`, `GOMIPS=softfloat` for 32-bit MIPS, or pure-Go `CGO_ENABLED=0` static fallback on non-MIPS targets), bundle `x-ui.init`, add `openwrt-*` target aliases, pass `-mod=readonly` when `vendor/` is out of sync (`build.sh`, `build.ps1`, `Dockerfile`, `release.yml`), and guard GitHub Release uploads with `startsWith(github.ref, 'refs/tags/')` for branch workflow runs.
   - **OpenWrt `procd` Init Script (`x-ui.init`)**: Added native `/etc/init.d/x-ui` `procd` service support loading `/etc/x-ui/x-ui.env`, exporting `XUI_BIN_FOLDER`, `XUI_DB_FOLDER`, and `XUI_LOG_FOLDER`, setting `nofile` limits, and cleaning up child processes on stop.

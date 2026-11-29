@@ -1133,7 +1133,7 @@
                                         @change="filterClients" class="clients-inbound-select" v-model="filterInboundId">
                                         <a-select-option value="">{{ i18n "all" }} ({{ i18n "inbounds" }})</a-select-option>
                                         <a-select-option :value="ib.id" v-for="ib in clientInbounds">
-                                            [[ ib.remark || ('#' + ib.id) ]] ([[ ib.protocol ]]:[[ ib.port ]])
+                                            <template v-if="ib.nodeId > 0">[ [[ ib.nodeName || ('Node #' + ib.nodeId) ]] ] </template>[[ ib.remark || ('#' + ib.id) ]] ([[ ib.protocol ]]:[[ ib.port ]])
                                         </a-select-option>
                                     </a-select>
                                 </div>
@@ -1411,6 +1411,7 @@
                                     <a-checkbox v-for="ib in clientInbounds" :key="ib.id"
                                         :checked="clientModal.selectedInboundIds.map(Number).includes(Number(ib.id))"
                                         @change="e => toggleModalInbound(ib.id, e.target.checked)">
+                                        <a-tag v-if="ib.nodeId > 0" color="cyan" style="margin-right:4px; font-size:10px; line-height:16px;">[[ ib.nodeName || ('#' + ib.nodeId) ]]</a-tag>
                                         [[ ib.remark || ('#' + ib.id) ]]
                                         <span style="font-size: 11px; color: #888;">([[ ib.protocol ]]:[[ ib.port ]])</span>
                                     </a-checkbox>
@@ -1672,6 +1673,7 @@
                                     <a-checkbox v-for="ib in clientInbounds" :key="ib.id"
                                         :checked="bulkModal.selectedInboundIds.map(Number).includes(Number(ib.id))"
                                         @change="e => toggleBulkInbound(ib.id, e.target.checked)">
+                                        <a-tag v-if="ib.nodeId > 0" color="cyan" style="margin-right:4px; font-size:10px; line-height:16px;">[[ ib.nodeName || ('#' + ib.nodeId) ]]</a-tag>
                                         [[ ib.remark || ('#' + ib.id) ]]
                                         <span style="font-size: 11px; color: #888;">([[ ib.protocol ]]:[[ ib.port ]])</span>
                                     </a-checkbox>
@@ -1761,6 +1763,7 @@
                         <a-checkbox v-for="ib in clientInbounds" :key="ib.id"
                             :checked="bulkLinksModal.selectedInboundIds.includes(Number(ib.id))"
                             @change="e => bulkLinksModal.toggleInbound(ib.id, e.target.checked)">
+                            <a-tag v-if="ib.nodeId > 0" color="cyan" style="margin-right:4px; font-size:10px; line-height:16px;">[[ ib.nodeName || ('#' + ib.nodeId) ]]</a-tag>
                             [[ ib.remark || ('#' + ib.id) ]]
                             <span style="font-size: 11px; color: #888;">([[ ib.protocol ]]:[[ ib.port ]])</span>
                         </a-checkbox>
@@ -1806,6 +1809,7 @@
                                     @change="e => linkDrawer.toggleLink(inbound.id, e.target.checked)"
                                     style="margin-right: 8px;">
                                 </a-checkbox>
+                                <a-tag v-if="inbound.nodeId > 0" color="cyan" style="margin-right:4px; font-size:10px; line-height:16px;">[[ inbound.nodeName || ('#' + inbound.nodeId) ]]</a-tag>
                                 <strong>[[ inbound.remark || ('Inbound #' + inbound.id) ]]</strong>
                                 <span style="margin-left: auto; font-size: 12px; color: #888;">[[ inbound.protocol ]]:[[ inbound.port ]]</span>
                             </div>
@@ -2356,6 +2360,8 @@
                 clients: [],
                 allInbounds: [],
                 inboundMap: {},
+                nodes: [],
+                nodeMap: {},
                 trafficMap: {},
                 clientLinksMap: {},
                 onlineClients: [],
@@ -2739,16 +2745,27 @@
                     if (this.isLoadingClients) return;
                     this.isLoadingClients = true;
                     try {
-                        const [inboundsMsg, clientsMsg, onlinesMsg] = await Promise.all([
+                        const [inboundsMsg, clientsMsg, onlinesMsg, nodesMsg] = await Promise.all([
                             HttpUtil.get('/panel/api/inbounds/list'),
                             HttpUtil.get('/panel/api/clients/list'),
                             HttpUtil.post('/panel/api/inbounds/onlines'),
+                            HttpUtil.get('/panel/api/nodes/summaries'),
                         ]);
+
+                        if (nodesMsg && nodesMsg.success && Array.isArray(nodesMsg.obj)) {
+                            this.nodes = nodesMsg.obj;
+                            const nMap = {};
+                            this.nodes.forEach(n => { nMap[n.id] = n; });
+                            this.nodeMap = nMap;
+                        }
 
                         if (inboundsMsg.success) {
                             this.allInbounds = inboundsMsg.obj || [];
                             const newInboundMap = {};
                             this.allInbounds.forEach(ib => {
+                                const n = ib.nodeId > 0 ? this.nodeMap[ib.nodeId] : null;
+                                ib.nodeAddress = n ? (n.address || '') : '';
+                                ib.nodeName = n ? (n.name || '') : '';
                                 newInboundMap[ib.id] = ib;
                                 newInboundMap[Number(ib.id)] = ib;
                             });
@@ -2930,8 +2947,9 @@
                     if (!conf && (l.protocol === 'amneziawg' || l.protocol === 'wireguard')) {
                         const ib = this.inboundMap[l.inboundId];
                         if (ib) {
-                            const inbound = new DBInbound(ib).toInbound();
-                            const dest = l.dest || l.address || inbound.listen || location.hostname;
+                            const dbIb = new DBInbound(ib);
+                            const inbound = dbIb.toInbound();
+                            const dest = l.dest || l.address || dbIb.address;
                             const port = l.port || inbound.port;
                             const clientObj = Object.assign({}, this.detailModal.client);
                             const psk = clientObj.preSharedKey || clientObj.psk || '';
@@ -3000,10 +3018,10 @@
                                 inboundId: ib.id,
                                 protocol: ib.protocol,
                                 port: item.port || ib.port,
-                                address: item.dest || inbound.listen || location.hostname,
-                                dest: item.dest || inbound.listen || location.hostname,
+                                address: item.dest || dbInbound.address,
+                                dest: item.dest || dbInbound.address,
                                 remark: item.remark || dbInbound.remark,
-                                title: item.remark || `[${(ib.protocol || '').toUpperCase()}:${item.port || ib.port}] ${dbInbound.remark || ''}`,
+                                title: (ib.nodeId > 0 ? `[${ib.nodeName || ('#' + ib.nodeId)}] ` : '') + (item.remark || `[${(ib.protocol || '').toUpperCase()}:${item.port || ib.port}] ${dbInbound.remark || ''}`),
                                 link: linkVal,
                                 conf: item.conf || (item.link && item.link.includes('[Interface]') ? item.link : ''),
                             });

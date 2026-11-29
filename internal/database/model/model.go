@@ -220,6 +220,39 @@ type Inbound struct {
 
 	// Sort order for UI listing. Lower numbers appear first.
 	Sort int `json:"sort" form:"sort" gorm:"column:sort;default:0"`
+
+	// NodeId links this inbound to a remote Node (0 = local panel server).
+	NodeId int `json:"nodeId" form:"nodeId" gorm:"column:node_id;default:0;index"`
+}
+
+// Node represents an external TX-UI Xray node controlled remotely by this panel.
+type Node struct {
+	Id                 int     `json:"id"                 form:"id"                 gorm:"primaryKey;autoIncrement"`
+	Name               string  `json:"name"               form:"name"`
+	Address            string  `json:"address"            form:"address"`
+	Port               int     `json:"port"               form:"port"               gorm:"default:62050"`
+	Token              string  `json:"token"              form:"token"`
+	Certificate        string  `json:"certificate"        form:"certificate"`
+	PrivateKey         string  `json:"-"                  form:"privateKey"`
+	UsageCoefficient   float64 `json:"usageCoefficient"   form:"usageCoefficient"   gorm:"default:1"`
+	Enable             bool    `json:"enable"             form:"enable"             gorm:"default:true"`
+	UsePanelTemplate   bool    `json:"usePanelTemplate"   form:"usePanelTemplate"   gorm:"default:false"`
+	XrayConfigTemplate string  `json:"xrayConfigTemplate" form:"xrayConfigTemplate"`
+	Status             string  `json:"status"             gorm:"default:'offline'"`
+	StatusMessage      string  `json:"statusMessage"`
+	XrayVersion        string  `json:"xrayVersion"`
+	Version            string  `json:"version"`
+	Up                 int64   `json:"up"                 gorm:"default:0"`
+	Down               int64   `json:"down"               gorm:"default:0"`
+	OnlineCount        int     `json:"onlineCount"        gorm:"default:0"`
+	CpuUsage           float64 `json:"cpuUsage"           gorm:"default:0"`
+	MemUsed            uint64  `json:"memUsed"            gorm:"default:0"`
+	MemTotal           uint64  `json:"memTotal"           gorm:"default:0"`
+	Uptime             uint64  `json:"uptime"             gorm:"default:0"`
+	PingMs             int64   `json:"pingMs"             gorm:"default:0"`
+	LastSeen           int64   `json:"lastSeen"           gorm:"default:0"`
+	CreatedAt          int64   `json:"createdAt"`
+	UpdatedAt          int64   `json:"updatedAt"`
 }
 
 type OutboundTraffics struct {

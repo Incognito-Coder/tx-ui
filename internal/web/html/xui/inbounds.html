@@ -295,9 +295,18 @@
                                 </a-col>
                             </a-row>
                         </div>
-                        <div :style="isMobile ? '' : 'display: flex; align-items: center; justify-content: flex-start;'">
+                        <div :style="isMobile ? 'display: flex; flex-wrap: wrap; gap: 8px;' : 'display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap;'">
                             <a-input :size="isMobile ? 'small' : ''" autofocus placeholder='{{ i18n "search" }}'
                                      style="max-width: 250px" v-model.lazy="searchKey"></a-input>
+                            <a-select v-if="nodes.length > 0" :dropdown-class-name="themeSwitcher.currentTheme"
+                                      :size="isMobile ? 'small' : ''" style="min-width: 170px;"
+                                      v-model="nodeFilter" @change="applyFilters">
+                                <a-select-option :value="-1">{{ i18n "pages.nodes.allNodes" }}</a-select-option>
+                                <a-select-option :value="0">{{ i18n "pages.nodes.localNode" }}</a-select-option>
+                                <a-select-option v-for="n in nodes" :key="n.id" :value="n.id">
+                                    [[ n.name ]] ([[ n.address ]])
+                                </a-select-option>
+                            </a-select>
                         </div>
                         <a-back-top></a-back-top>
                         <a-table :columns="isMobile ? mobileColumns : columns" :data-source="searchedInbounds"
@@ -438,6 +447,12 @@
                                 <a-switch :disabled="currentUser.isViewer" @change="switchEnable(dbInbound.id,dbInbound.enable)"
                                           v-model="dbInbound.enable"></a-switch>
                             </template>
+                            <template slot="node" slot-scope="text, dbInbound">
+                                <a-tag v-if="dbInbound.nodeId > 0" color="cyan" style="margin:0;">
+                                    <a-icon type="cluster" style="margin-right:4px;"></a-icon>[[ getNodeLabel(dbInbound.nodeId) ]]
+                                </a-tag>
+                                <a-tag v-else style="margin:0;">{{ i18n "pages.nodes.localShort" }}</a-tag>
+                            </template>
                             <template slot="expiryTime" slot-scope="text, dbInbound">
                                 <a-popover :overlay-class-name="themeSwitcher.currentTheme"
                                            v-if="dbInbound.expiryTime > 0">
@@ -483,6 +498,13 @@
                                                                style="margin:0;"
                                                                v-if="dbInbound.toInbound().stream.isReality">reality</a-tag>
                                                     </template>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td>{{ i18n "pages.nodes.node" }}</td>
+                                                <td>
+                                                    <a-tag v-if="dbInbound.nodeId > 0" color="cyan" style="margin:0;">[[ getNodeLabel(dbInbound.nodeId) ]]</a-tag>
+                                                    <a-tag v-else style="margin:0;">{{ i18n "pages.nodes.localShort" }}</a-tag>
                                                 </td>
                                             </tr>
                                             <tr>
@@ -607,6 +629,11 @@
         width: 60,
         dataIndex: "remark",
     }, {
+        title: '{{ i18n "pages.nodes.node" }}',
+        align: 'center',
+        width: 55,
+        scopedSlots: {customRender: 'node'},
+    }, {
         title: '{{ i18n "pages.inbounds.port" }}',
         align: 'center',
         dataIndex: "port",
@@ -694,6 +721,9 @@
             spinning: false,
             inbounds: [],
             dbInbounds: [],
+            nodes: [],
+            nodeMap: {},
+            nodeFilter: -1,
             searchKey: '',
             enableFilter: false,
             filterBy: '',
@@ -743,11 +773,31 @@
                     return;
                 }
 
-                await Promise.all([this.getOnlineUsers(), this.getInboundLinkCounts()]);
+                await Promise.all([this.getOnlineUsers(), this.getInboundLinkCounts(), this.getNodeSummaries()]);
                 this.setInbounds(msg.obj);
                 setTimeout(() => {
                     this.refreshing = false;
                 }, 500);
+            },
+            async getNodeSummaries() {
+                try {
+                    const msg = await HttpUtil.get('/panel/api/nodes/summaries');
+                    if (msg.success && Array.isArray(msg.obj)) {
+                        this.nodes = msg.obj;
+                        const map = {};
+                        msg.obj.forEach(n => { map[n.id] = n; });
+                        this.nodeMap = map;
+                    }
+                } catch (e) {
+                    console.error(e);
+                }
+            },
+            getNodeLabel(nodeId) {
+                if (!nodeId || nodeId <= 0) {
+                    return '{{ i18n "pages.nodes.localShort" }}';
+                }
+                const n = this.nodeMap[nodeId];
+                return n ? n.name : ('Node #' + nodeId);
             },
             async getInboundLinkCounts() {
                 try {
@@ -809,6 +859,9 @@
                 this.dbInbounds.splice(0);
                 this.clientCount.splice(0);
                 for (const inbound of dbInbounds) {
+                    const n = inbound.nodeId > 0 ? this.nodeMap[inbound.nodeId] : null;
+                    inbound.nodeAddress = n ? (n.address || '') : '';
+                    inbound.nodeName = n ? (n.name || '') : '';
                     const dbInbound = new DBInbound(inbound);
                     const to_inbound = dbInbound.toInbound();
                     this.inbounds.push(to_inbound);
@@ -820,11 +873,7 @@
                         this.clientCount[inbound.id] = this.getClientCounts(inbound, to_inbound);
                     }
                 }
-                if (this.enableFilter) {
-                    this.filterInbounds();
-                } else {
-                    this.searchInbounds(this.searchKey);
-                }
+                this.applyFilters();
             },
             getClientCounts(dbInbound, inbound) {
                 let clientCount = 0, active = [], deactive = [], depleted = [], expiring = [], online = [];
@@ -885,12 +934,25 @@
                 };
             },
 
+            applyFilters() {
+                if (this.enableFilter) {
+                    this.filterInbounds();
+                } else {
+                    this.searchInbounds(this.searchKey);
+                }
+            },
+            matchesNodeFilter(inbound) {
+                return this.nodeFilter === -1 || Number(inbound.nodeId || 0) === Number(this.nodeFilter);
+            },
             searchInbounds(key) {
                 if (ObjectUtil.isEmpty(key)) {
-                    this.searchedInbounds = this.dbInbounds.slice();
+                    this.searchedInbounds = this.dbInbounds.filter(inbound => this.matchesNodeFilter(inbound));
                 } else {
                     this.searchedInbounds.splice(0, this.searchedInbounds.length);
                     this.dbInbounds.forEach(inbound => {
+                        if (!this.matchesNodeFilter(inbound)) {
+                            return;
+                        }
                         if (ObjectUtil.deepSearch(inbound, key)) {
                             const newInbound = new DBInbound(inbound);
                             const inboundSettings = JSON.parse(inbound.settings);
@@ -910,10 +972,13 @@
             },
             filterInbounds() {
                 if (ObjectUtil.isEmpty(this.filterBy)) {
-                    this.searchedInbounds = this.dbInbounds.slice();
+                    this.searchedInbounds = this.dbInbounds.filter(inbound => this.matchesNodeFilter(inbound));
                 } else {
                     this.searchedInbounds.splice(0, this.searchedInbounds.length);
                     this.dbInbounds.forEach(inbound => {
+                        if (!this.matchesNodeFilter(inbound)) {
+                            return;
+                        }
                         const newInbound = new DBInbound(inbound);
                         const inboundSettings = JSON.parse(inbound.settings);
                         if (this.clientCount[inbound.id] && this.clientCount[inbound.id].hasOwnProperty(this.filterBy)) {
@@ -939,7 +1004,7 @@
                     this.searchKey = '';
                 } else {
                     this.filterBy = '';
-                    this.searchedInbounds = this.dbInbounds.slice();
+                    this.searchedInbounds = this.dbInbounds.filter(inbound => this.matchesNodeFilter(inbound));
                 }
             },
             generalActions(action) {
@@ -1037,6 +1102,7 @@
             },
             async cloneInbound(baseInbound, dbInbound) {
                 const data = {
+                    nodeId: dbInbound.nodeId || 0,
                     up: dbInbound.up,
                     down: dbInbound.down,
                     total: dbInbound.total,
@@ -1089,6 +1155,7 @@
             },
             async addInbound(inbound, dbInbound) {
                 const data = {
+                    nodeId: dbInbound.nodeId || 0,
                     up: dbInbound.up,
                     down: dbInbound.down,
                     total: dbInbound.total,
@@ -1112,6 +1179,7 @@
             },
             async updateInbound(inbound, dbInbound) {
                 const data = {
+                    nodeId: dbInbound.nodeId || 0,
                     up: dbInbound.up,
                     down: dbInbound.down,
                     total: dbInbound.total,

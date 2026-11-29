@@ -3,6 +3,9 @@ class DBInbound {
     constructor(data) {
         this.id = 0;
         this.userId = 0;
+        this.nodeId = 0;
+        this.nodeAddress = "";
+        this.nodeName = "";
         this.up = 0;
         this.down = 0;
         this.total = 0;
@@ -77,8 +80,8 @@ class DBInbound {
     }
 
     get address() {
-        let address = location.hostname;
-        if (!ObjectUtil.isEmpty(this.listen) && this.listen !== "0.0.0.0") {
+        let address = (this.nodeId > 0 && !ObjectUtil.isEmpty(this.nodeAddress)) ? this.nodeAddress : location.hostname;
+        if (!ObjectUtil.isEmpty(this.listen) && this.listen !== "0.0.0.0" && this.listen !== "::") {
             address = this.listen;
         }
         return address;
@@ -129,7 +132,13 @@ class DBInbound {
             sniffing: sniffing,
             clientStats: this.clientStats,
         };
-        return Inbound.fromJson(config);
+        const inbound = Inbound.fromJson(config);
+        Object.defineProperty(inbound, '_nodeAddress', {
+            value: (this.nodeId > 0 && !ObjectUtil.isEmpty(this.nodeAddress)) ? this.nodeAddress : '',
+            enumerable: false,
+            writable: true,
+        });
+        return inbound;
     }
 
     isMultiUser() {

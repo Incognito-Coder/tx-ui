@@ -530,38 +530,24 @@ func (s *NodeClientService) Update(nc *model.NodeClient) (bool, error) {
 
 	// If credentials, enable state, or quota exhaustion state changed, hot-sync with running Xray without dropping other users' connections.
 	needRestart := false
-	if shouldHotSync {
-		if p != nil && p.IsRunning() {
-			var xrayApi xray.XrayAPI
-			if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-				needRestart = true
-			} else {
-				defer xrayApi.Close()
-				for _, l := range links {
-					var inbound model.Inbound
-					if err := db.First(&inbound, l.InboundId).Error; err == nil {
-						if !trafficEnable || credsChanged || reDisabled {
-							if s.hotRemoveUserFromInbound(&xrayApi, &inbound, oldNC.Email) {
-								needRestart = true
-							}
-						}
-						if nc.Enable && trafficEnable {
-							flow := l.Flow
-							if flow == "" {
-								flow = nc.Flow
-							}
-							if s.hotAddUserToInbound(&xrayApi, &inbound, nc, flow) {
-								needRestart = true
-							}
-						}
+	if shouldHotSync && len(links) > 0 {
+		hs := NewHotSyncSession()
+		for _, l := range links {
+			var inbound model.Inbound
+			if err := db.First(&inbound, l.InboundId).Error; err == nil {
+				if !trafficEnable || credsChanged || reDisabled {
+					hs.RemoveUser(&inbound, oldNC.Email)
+				}
+				if nc.Enable && trafficEnable {
+					flow := l.Flow
+					if flow == "" {
+						flow = nc.Flow
 					}
+					hs.AddNodeClient(&inbound, nc, flow)
 				}
 			}
 		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
+		needRestart = hs.Flush()
 	}
 	return needRestart, nil
 }
@@ -604,25 +590,15 @@ func (s *NodeClientService) Delete(id int) (bool, error) {
 	}
 
 	needRestart := false
-	if p != nil && p.IsRunning() && nc.Email != "" && len(links) > 0 {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
-			for _, l := range links {
-				var inbound model.Inbound
-				if err := db.First(&inbound, l.InboundId).Error; err == nil {
-					if s.hotRemoveUserFromInbound(&xrayApi, &inbound, nc.Email) {
-						needRestart = true
-					}
-				}
+	if nc.Email != "" && len(links) > 0 {
+		hs := NewHotSyncSession()
+		for _, l := range links {
+			var inbound model.Inbound
+			if err := db.First(&inbound, l.InboundId).Error; err == nil {
+				hs.RemoveUser(&inbound, nc.Email)
 			}
 		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
+		needRestart = hs.Flush()
 	}
 	return needRestart, nil
 }
@@ -1194,25 +1170,15 @@ func (s *NodeClientService) bulkDeleteUnlocked(ids []int) (bool, error) {
 	}
 
 	needRestart := false
-	if p != nil && p.IsRunning() && len(toRemove) > 0 {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
-			for _, item := range toRemove {
-				var inbound model.Inbound
-				if err := db.First(&inbound, item.inboundId).Error; err == nil {
-					if s.hotRemoveUserFromInbound(&xrayApi, &inbound, item.email) {
-						needRestart = true
-					}
-				}
+	if len(toRemove) > 0 {
+		hs := NewHotSyncSession()
+		for _, item := range toRemove {
+			var inbound model.Inbound
+			if err := db.First(&inbound, item.inboundId).Error; err == nil {
+				hs.RemoveUser(&inbound, item.email)
 			}
 		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
+		needRestart = hs.Flush()
 	}
 	return needRestart, nil
 }
@@ -1330,24 +1296,10 @@ func (s *NodeClientService) AddLink(nodeClientId, inboundId int, flow string) (b
 		return false, err
 	}
 
-	// 7. Hot-add user via Xray API if Xray is running, same as AddInboundClient.
-	needRestart := false
-	if p != nil && p.IsRunning() {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
-			if s.hotAddUserToInbound(&xrayApi, &inbound, nc, flow) {
-				needRestart = true
-			}
-		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
-	}
-	return needRestart, nil
+	// 7. Hot-add user via Xray API or remote node agent without restarting local Xray unnecessarily.
+	hs := NewHotSyncSession()
+	hs.AddNodeClient(&inbound, nc, flow)
+	return hs.Flush(), nil
 }
 
 // RemoveLink deletes the NodeClientLink for the given (nodeClientId, inboundId)
@@ -1434,24 +1386,10 @@ func (s *NodeClientService) RemoveLink(nodeClientId, inboundId int) (bool, error
 		return false, err
 	}
 
-	// 7. Hot-remove user via Xray API if Xray is running, same as DelInboundClient.
-	needRestart := false
-	if p != nil && p.IsRunning() {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
-			if s.hotRemoveUserFromInbound(&xrayApi, &inbound, nc.Email) {
-				needRestart = true
-			}
-		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
-	}
-	return needRestart, nil
+	// 7. Hot-remove user via Xray API or remote node agent without restarting local Xray unnecessarily.
+	hs := NewHotSyncSession()
+	hs.RemoveUser(&inbound, nc.Email)
+	return hs.Flush(), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1657,50 +1595,35 @@ func (s *NodeClientService) resetTrafficUnlocked(nodeClientId int) (bool, error)
 			}
 		}
 
-		if p != nil && p.IsRunning() {
-			var xrayApi xray.XrayAPI
-			if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-				needRestart = true
-			} else {
-				defer xrayApi.Close()
-				for _, l := range links {
-					var inbound model.Inbound
-					if err := db.First(&inbound, l.InboundId).Error; err == nil {
-						flow := l.Flow
-						if flow == "" {
-							flow = nc.Flow
-						}
-						if s.hotAddUserToInbound(&xrayApi, &inbound, &nc, flow) {
-							needRestart = true
-						}
-					}
+		hs := NewHotSyncSession()
+		for _, l := range links {
+			var inbound model.Inbound
+			if err := db.First(&inbound, l.InboundId).Error; err == nil {
+				flow := l.Flow
+				if flow == "" {
+					flow = nc.Flow
 				}
-				if syncClients && len(siblingNCs) > 0 {
-					for _, snc := range siblingNCs {
-						slinks, _ := s.GetLinks(snc.Id)
-						for _, sl := range slinks {
-							var inbound model.Inbound
-							if err := db.First(&inbound, sl.InboundId).Error; err == nil {
-								flow := sl.Flow
-								if flow == "" {
-									flow = snc.Flow
-								}
-								if s.hotAddUserToInbound(&xrayApi, &inbound, &snc, flow) {
-									needRestart = true
-								}
-							}
+				hs.AddNodeClient(&inbound, &nc, flow)
+			}
+		}
+		if syncClients && len(siblingNCs) > 0 {
+			for _, snc := range siblingNCs {
+				slinks, _ := s.GetLinks(snc.Id)
+				for _, sl := range slinks {
+					var inbound model.Inbound
+					if err := db.First(&inbound, sl.InboundId).Error; err == nil {
+						flow := sl.Flow
+						if flow == "" {
+							flow = snc.Flow
 						}
+						hs.AddNodeClient(&inbound, &snc, flow)
 					}
 				}
 			}
-		} else {
-			needRestart = true
 		}
+		needRestart = hs.Flush()
 	}
 
-	if needRestart {
-		isNeedXrayRestart.Store(true)
-	}
 	return needRestart, nil
 }
 
@@ -1832,36 +1755,42 @@ func (s *NodeClientService) DisableExhausted(txs ...*gorm.DB) (bool, error) {
 	}
 
 
-	// Dynamically remove exhausted users from running inbounds via API so no full Xray restart is needed.
+	// Dynamically remove exhausted users from running inbounds (local or remote) via API.
 	// Only act on clients that actually had rows newly disabled this iteration.
-	if p != nil && p.IsRunning() && len(newlyDisabledIDs) > 0 {
+	hasLocalChange := false
+	if len(newlyDisabledIDs) > 0 {
 		logger.Debugf("Disabled %d exhausted node client traffic rows", res.RowsAffected)
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err == nil {
-			defer xrayApi.Close()
-			for _, nc := range clientsToDisable {
-				if !newlyDisabledIDs[nc.Id] {
-					continue
-				}
-				if nc.ExpiryTime > 0 && nc.ExpiryTime <= now {
-					logger.Debugf("NodeClient %d (%s) expired, removing from active inbounds", nc.Id, nc.Email)
-				} else {
-					logger.Debugf("NodeClient %d (%s) traffic exhausted, removing from active inbounds", nc.Id, nc.Email)
-				}
-				links, _ := s.GetLinks(nc.Id)
-				for _, l := range links {
-					var inbound model.Inbound
-					if err := db.First(&inbound, l.InboundId).Error; err == nil {
-						s.hotRemoveUserFromInbound(&xrayApi, &inbound, nc.Email)
-						inboundService := InboundService{}
+		hs := NewHotSyncSession()
+		inboundService := InboundService{}
+		for _, nc := range clientsToDisable {
+			if !newlyDisabledIDs[nc.Id] {
+				continue
+			}
+			if nc.ExpiryTime > 0 && nc.ExpiryTime <= now {
+				logger.Debugf("NodeClient %d (%s) expired, removing from active inbounds", nc.Id, nc.Email)
+			} else {
+				logger.Debugf("NodeClient %d (%s) traffic exhausted, removing from active inbounds", nc.Id, nc.Email)
+			}
+			links, _ := s.GetLinks(nc.Id)
+			for _, l := range links {
+				var inbound model.Inbound
+				if err := db.First(&inbound, l.InboundId).Error; err == nil {
+					if inbound.NodeId == 0 {
+						hasLocalChange = true
+					}
+					hs.RemoveUser(&inbound, nc.Email)
+					if inbound.NodeId == 0 {
 						inboundService.HotReloadInboundByTag(inbound.Tag, db)
 					}
 				}
 			}
 		}
+		if hs.Flush() && hasLocalChange {
+			isNeedXrayRestart.Store(true)
+		}
 	}
 
-	return res.RowsAffected > 0, nil
+	return hasLocalChange && res.RowsAffected > 0, nil
 }
 
 // AutoRenew processes all enabled NodeClients with Reset > 0. For each client whose
@@ -2387,45 +2316,32 @@ func (s *NodeClientService) SetLinks(nodeClientId int, links []NodeClientLinkInp
 
 	// Hot-sync changes with running Xray
 	needRestart := false
-	if p != nil && p.IsRunning() {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
+	if len(removedInboundIds) > 0 || len(updatedFlowLinks) > 0 || len(addedLinks) > 0 {
+		hs := NewHotSyncSession()
 
-			// 1. Remove users from unlinked inbounds
-			for _, inId := range removedInboundIds {
-				if ib, ok := inboundMap[inId]; ok {
-					if s.hotRemoveUserFromInbound(&xrayApi, ib, nc.Email) {
-						needRestart = true
-					}
-				}
-			}
-
-			// 2. For updated flow links: remove and re-add with new flow
-			for _, l := range updatedFlowLinks {
-				if ib, ok := inboundMap[l.InboundId]; ok {
-					s.hotRemoveUserFromInbound(&xrayApi, ib, nc.Email)
-					if s.hotAddUserToInbound(&xrayApi, ib, nc, l.Flow) {
-						needRestart = true
-					}
-				}
-			}
-
-			// 3. For newly added links: add user
-			for _, l := range addedLinks {
-				if ib, ok := inboundMap[l.InboundId]; ok {
-					if s.hotAddUserToInbound(&xrayApi, ib, nc, l.Flow) {
-						needRestart = true
-					}
-				}
+		// 1. Remove users from unlinked inbounds
+		for _, inId := range removedInboundIds {
+			if ib, ok := inboundMap[inId]; ok {
+				hs.RemoveUser(ib, nc.Email)
 			}
 		}
-	}
 
-	if needRestart {
-		isNeedXrayRestart.Store(true)
+		// 2. For updated flow links: remove and re-add with new flow
+		for _, l := range updatedFlowLinks {
+			if ib, ok := inboundMap[l.InboundId]; ok {
+				hs.RemoveUser(ib, nc.Email)
+				hs.AddNodeClient(ib, nc, l.Flow)
+			}
+		}
+
+		// 3. For newly added links: add user
+		for _, l := range addedLinks {
+			if ib, ok := inboundMap[l.InboundId]; ok {
+				hs.AddNodeClient(ib, nc, l.Flow)
+			}
+		}
+
+		needRestart = hs.Flush()
 	}
 	return needRestart, nil
 }
@@ -2687,32 +2603,20 @@ func (s *NodeClientService) BulkSetLinks(clientIds []int, inboundIds []int, acti
 		return false, err
 	}
 
-	// 5. Hot-sync changes with running Xray outside of the DB transaction
+	// 5. Hot-sync changes with running Xray (local or remote) outside of the DB transaction
 	needRestart := false
-	if p != nil && p.IsRunning() && len(hotSyncItems) > 0 {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
-			for _, item := range hotSyncItems {
-				if ib, ok := inboundMap[item.inboundId]; ok {
-					if item.isRemove {
-						if s.hotRemoveUserFromInbound(&xrayApi, ib, item.email) {
-							needRestart = true
-						}
-					} else {
-						if s.hotAddUserToInbound(&xrayApi, ib, item.nc, item.flow) {
-							needRestart = true
-						}
-					}
+	if len(hotSyncItems) > 0 {
+		hs := NewHotSyncSession()
+		for _, item := range hotSyncItems {
+			if ib, ok := inboundMap[item.inboundId]; ok {
+				if item.isRemove {
+					hs.RemoveUser(ib, item.email)
+				} else {
+					hs.AddNodeClient(ib, item.nc, item.flow)
 				}
 			}
 		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
+		needRestart = hs.Flush()
 	}
 	return needRestart, nil
 }
@@ -2832,26 +2736,16 @@ func (s *NodeClientService) BulkCreate(clients []model.NodeClient, inboundIds []
 	}
 
 	needRestart := false
-	if p != nil && p.IsRunning() && len(inboundIds) > 0 {
-		var xrayApi xray.XrayAPI
-		if err := xrayApi.Init(p.GetAPIPort()); err != nil {
-			needRestart = true
-		} else {
-			defer xrayApi.Close()
-			for _, inId := range inboundIds {
-				if ib, ok := inboundMap[inId]; ok {
-					for i := range clients {
-						if s.hotAddUserToInbound(&xrayApi, ib, &clients[i], clients[i].Flow) {
-							needRestart = true
-						}
-					}
+	if len(inboundIds) > 0 {
+		hs := NewHotSyncSession()
+		for _, inId := range inboundIds {
+			if ib, ok := inboundMap[inId]; ok {
+				for i := range clients {
+					hs.AddNodeClient(ib, &clients[i], clients[i].Flow)
 				}
 			}
 		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
+		needRestart = hs.Flush()
 	}
 	return needRestart, nil
 }
@@ -2903,7 +2797,12 @@ func (s *NodeClientService) ResetAllTraffics() error {
 		return err
 	}
 
-	isNeedXrayRestart.Store(true)
+	var localCount int64
+	_ = db.Model(&model.Inbound{}).Where("node_id = 0 AND enable = ?", true).Count(&localCount).Error
+	if localCount > 0 {
+		isNeedXrayRestart.Store(true)
+	}
+	go SyncAllEnabledNodes(false)
 	return nil
 }
 

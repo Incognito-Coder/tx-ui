@@ -83,15 +83,19 @@ func (s *InboundService) ReorderInbounds(ids []int) error {
 	return nil
 }
 
-func (s *InboundService) checkPortExist(listen string, port int, ignoreId int) (bool, error) {
-	db := database.GetDB()
+func (s *InboundService) checkPortExist(listen string, port int, ignoreId int, nodeIds ...int) (bool, error) {
+	nodeId := 0
+	if len(nodeIds) > 0 {
+		nodeId = nodeIds[0]
+	}
+	db := database.GetDB().Model(model.Inbound{}).Where("node_id = ?", nodeId)
 	if listen == "" || listen == "0.0.0.0" || listen == "::" || listen == "::0" {
-		db = db.Model(model.Inbound{}).Where("port = ?", port)
+		db = db.Where("port = ?", port)
 	} else {
-		db = db.Model(model.Inbound{}).
+		db = db.
 			Where("port = ?", port).
 			Where(
-				db.Model(model.Inbound{}).Where(
+				database.GetDB().Model(model.Inbound{}).Where(
 					"listen = ?", listen,
 				).Or(
 					"listen = \"\"",
@@ -111,6 +115,36 @@ func (s *InboundService) checkPortExist(listen string, port int, ignoreId int) (
 		return false, err
 	}
 	return count > 0, nil
+}
+
+func (s *InboundService) ensureUniqueInboundTag(db *gorm.DB, inbound *model.Inbound) {
+	if inbound == nil {
+		return
+	}
+	if inbound.Tag == "" {
+		if inbound.Listen == "" || inbound.Listen == "0.0.0.0" || inbound.Listen == "::" || inbound.Listen == "::0" {
+			inbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
+		} else {
+			inbound.Tag = fmt.Sprintf("inbound-%v:%v", inbound.Listen, inbound.Port)
+		}
+	}
+	if inbound.NodeId > 0 && !strings.HasPrefix(inbound.Tag, fmt.Sprintf("inbound-n%d-", inbound.NodeId)) {
+		base := strings.TrimPrefix(inbound.Tag, "inbound-")
+		inbound.Tag = fmt.Sprintf("inbound-n%d-%s", inbound.NodeId, base)
+	}
+	candidate := inbound.Tag
+	for i := 1; i <= 50; i++ {
+		var count int64
+		q := db.Model(&model.Inbound{}).Where("tag = ?", candidate)
+		if inbound.Id > 0 {
+			q = q.Where("id != ?", inbound.Id)
+		}
+		if err := q.Count(&count).Error; err != nil || count == 0 {
+			inbound.Tag = candidate
+			return
+		}
+		candidate = fmt.Sprintf("%s-%d", inbound.Tag, i)
+	}
 }
 
 func (s *InboundService) GetClientReverseTags() (string, error) {
@@ -257,7 +291,7 @@ func (s *InboundService) checkEmailExistForInbound(inbound *model.Inbound) (stri
 }
 
 func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
-	exist, err := s.checkPortExist(inbound.Listen, inbound.Port, 0)
+	exist, err := s.checkPortExist(inbound.Listen, inbound.Port, 0, inbound.NodeId)
 	if err != nil {
 		return inbound, false, err
 	}
@@ -383,6 +417,7 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 		}
 	}
 
+	s.ensureUniqueInboundTag(db, inbound)
 	err = tx.Save(inbound).Error
 	if err == nil {
 		if len(inbound.ClientStats) == 0 {
@@ -396,7 +431,12 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 
 	needRestart := false
 	if inbound.Enable {
-		if inbound.Protocol == model.MTProto || inbound.Protocol == "mtproto" {
+		if inbound.NodeId > 0 {
+			MarkNodeDirty(inbound.NodeId)
+			go func(nodeId int) {
+				_ = SyncNode(nodeId, false)
+			}(inbound.NodeId)
+		} else if inbound.Protocol == model.MTProto || inbound.Protocol == "mtproto" {
 			s.applyLocalMtproto(inbound.Id)
 		} else if inbound.Protocol == model.AmneziaWG || inbound.Protocol == "amneziawg" {
 			s.applyLocalAmneziaWG(inbound.Id)
@@ -485,8 +525,13 @@ func (s *InboundService) AddClient(inboundId int, client *model.Client) (bool, e
 func (s *InboundService) DelInbound(id int) (bool, error) {
 	db := database.GetDB()
 
-	// Flush any in-flight traffic from Xray before deletion so db is up to date
-	if p != nil && p.IsRunning() {
+	inbound, err := s.GetInbound(id)
+	if err != nil {
+		return false, err
+	}
+
+	// Flush any in-flight traffic from local Xray before deletion so db is up to date
+	if inbound.NodeId == 0 && p != nil && p.IsRunning() {
 		var xrayApi xray.XrayAPI
 		if err := xrayApi.Init(p.GetAPIPort()); err == nil {
 			if traffics, clientTraffics, err := xrayApi.GetTraffic(true); err == nil {
@@ -496,10 +541,6 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 		}
 	}
 
-	inbound, err := s.GetInbound(id)
-	if err != nil {
-		return false, err
-	}
 	clients, err := s.GetClients(inbound)
 	if err != nil {
 		return false, err
@@ -507,7 +548,12 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 
 	needRestart := false
 	if inbound.Enable {
-		if inbound.Protocol == model.MTProto || inbound.Protocol == "mtproto" {
+		if inbound.NodeId > 0 {
+			MarkNodeDirty(inbound.NodeId)
+			go func(nodeId int) {
+				_ = SyncNode(nodeId, false)
+			}(inbound.NodeId)
+		} else if inbound.Protocol == model.MTProto || inbound.Protocol == "mtproto" {
 			mtproto.GetManager().Remove(id)
 		} else if inbound.Protocol == model.AmneziaWG || inbound.Protocol == "amneziawg" {
 			amneziawgnet.GetManager().Remove(id)
@@ -567,7 +613,7 @@ func (s *InboundService) GetInbound(id int) (*model.Inbound, error) {
 }
 
 func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
-	exist, err := s.checkPortExist(inbound.Listen, inbound.Port, inbound.Id)
+	exist, err := s.checkPortExist(inbound.Listen, inbound.Port, inbound.Id, inbound.NodeId)
 	if err != nil {
 		return inbound, false, err
 	}
@@ -591,6 +637,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 
 	tag := oldInbound.Tag
+	oldNodeId := oldInbound.NodeId
 
 	db := database.GetDB()
 	tx := db.Begin()
@@ -626,14 +673,43 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	oldInbound.Settings = inbound.Settings
 	oldInbound.StreamSettings = inbound.StreamSettings
 	oldInbound.Sniffing = inbound.Sniffing
+	oldInbound.NodeId = inbound.NodeId
 	if inbound.Listen == "" || inbound.Listen == "0.0.0.0" || inbound.Listen == "::" || inbound.Listen == "::0" {
 		oldInbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
 	} else {
 		oldInbound.Tag = fmt.Sprintf("inbound-%v:%v", inbound.Listen, inbound.Port)
 	}
+	if oldInbound.NodeId > 0 {
+		oldInbound.Tag = fmt.Sprintf("inbound-n%d-%s", oldInbound.NodeId, strings.TrimPrefix(oldInbound.Tag, "inbound-"))
+	}
+	s.ensureUniqueInboundTag(db, oldInbound)
 
 	needRestart := false
-	if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
+	if oldNodeId != oldInbound.NodeId {
+		// Inbound moved between local panel and/or remote nodes
+		if oldNodeId == 0 {
+			if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
+				mtproto.GetManager().Remove(oldInbound.Id)
+			} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
+				amneziawgnet.GetManager().Remove(oldInbound.Id)
+			} else if p != nil && p.IsRunning() {
+				s.xrayApi.Init(p.GetAPIPort())
+				_ = s.xrayApi.DelInbound(tag)
+				s.xrayApi.Close()
+			} else {
+				needRestart = true
+			}
+		} else {
+			MarkNodeDirty(oldNodeId)
+		}
+		if oldInbound.NodeId == 0 && inbound.Enable {
+			needRestart = true
+		} else if oldInbound.NodeId > 0 {
+			MarkNodeDirty(oldInbound.NodeId)
+		}
+	} else if oldInbound.NodeId > 0 {
+		MarkNodeDirty(oldInbound.NodeId)
+	} else if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
 		if inbound.Enable {
 			s.applyLocalMtproto(oldInbound.Id)
 		} else {
@@ -671,14 +747,22 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	}
 
 	err = tx.Save(oldInbound).Error
-	if err == nil && inbound.Enable {
-		if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
-			s.applyLocalMtproto(oldInbound.Id)
-		} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
-			s.applyLocalAmneziaWG(oldInbound.Id)
+	if err == nil {
+		if oldInbound.NodeId == 0 && inbound.Enable {
+			if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
+				s.applyLocalMtproto(oldInbound.Id)
+			} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
+				s.applyLocalAmneziaWG(oldInbound.Id)
+			}
+		}
+		if oldNodeId != oldInbound.NodeId && oldNodeId > 0 {
+			go func(id int) { _ = SyncNode(id, false) }(oldNodeId)
+		}
+		if oldInbound.NodeId > 0 {
+			go func(id int) { _ = SyncNode(id, false) }(oldInbound.NodeId)
 		}
 	}
-	return inbound, needRestart, err
+	return oldInbound, needRestart, err
 }
 
 func (s *InboundService) updateClientTraffics(tx *gorm.DB, oldInbound *model.Inbound, newInbound *model.Inbound) error {
@@ -872,64 +956,37 @@ func (s *InboundService) AddInboundClient(data *model.Inbound) (bool, error) {
 
 	db := database.GetDB()
 	tx := db.Begin()
+	committed := false
 
 	defer func() {
-		if err != nil {
+		if !committed {
 			tx.Rollback()
-		} else {
-			tx.Commit()
 		}
 	}()
 
-	needRestart := false
-	canUseApi := p != nil && p.IsRunning()
-	if canUseApi {
-		s.xrayApi.Init(p.GetAPIPort())
-	}
+	hs := NewHotSyncSession()
 	for _, client := range clients {
 		if len(client.Email) > 0 {
 			s.AddClientStat(tx, data.Id, &client)
-			if client.Enable && oldInbound.Protocol != "amneziawg" && oldInbound.Protocol != "mtproto" && oldInbound.Protocol != model.AmneziaWG && oldInbound.Protocol != model.MTProto {
-				if canUseApi {
-					cipher := ""
-					if oldInbound.Protocol == "shadowsocks" {
-						if m, ok := oldSettings["method"].(string); ok {
-							cipher = m
-						}
-					}
-					err1 := s.xrayApi.AddUser(string(oldInbound.Protocol), oldInbound.Tag, map[string]interface{}{
-						"email":        client.Email,
-						"id":           client.ID,
-						"publicKey":    client.PublicKey,
-						"privateKey":   client.PrivateKey,
-						"allowedIPs":   client.AllowedIPs,
-						"psk":          client.Psk,
-						"preSharedKey": client.PreSharedKey,
-						"keepAlive":    strconv.Itoa(client.KeepAlive),
-						"auth":         client.Auth,
-						"security":     client.Security,
-						"flow":         client.Flow,
-						"password":     client.Password,
-						"cipher":       cipher,
-					})
-					if err1 == nil {
-						logger.Debug("Client added by api:", client.Email)
+			if client.Enable {
+				userMap, ok := BuildClientUserMap(oldInbound, &client)
+				if !ok {
+					if oldInbound.NodeId > 0 {
+						hs.MarkNodeDirty(oldInbound.NodeId)
 					} else {
-						logger.Debug("Error in adding client by api:", err1)
-						needRestart = true
+						hs.MarkLocalRestart()
 					}
 				} else {
-					needRestart = true
+					hs.AddRawUser(oldInbound, userMap, client.Email)
 				}
 			}
-		} else {
-			if oldInbound.Protocol != "amneziawg" && oldInbound.Protocol != "mtproto" && oldInbound.Protocol != model.AmneziaWG && oldInbound.Protocol != model.MTProto {
-				needRestart = true
+		} else if !isNonXraySidecarProtocol(oldInbound.Protocol) {
+			if oldInbound.NodeId > 0 {
+				hs.MarkNodeDirty(oldInbound.NodeId)
+			} else {
+				hs.MarkLocalRestart()
 			}
 		}
-	}
-	if canUseApi {
-		s.xrayApi.Close()
 	}
 
 	// Ensure every client added here is also present in node_clients + node_client_links
@@ -941,14 +998,21 @@ func (s *InboundService) AddInboundClient(data *model.Inbound) (bool, error) {
 	}
 
 	saveErr := tx.Save(oldInbound).Error
-	if saveErr == nil {
-		if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
-			s.applyLocalMtproto(data.Id)
-		} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
-			s.applyLocalAmneziaWG(data.Id)
-		}
+	if saveErr != nil {
+		return false, saveErr
 	}
-	return needRestart, saveErr
+	if err = tx.Commit().Error; err != nil {
+		return false, err
+	}
+	committed = true
+
+	needRestart := hs.Flush()
+	if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
+		s.applyLocalMtproto(data.Id)
+	} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
+		s.applyLocalAmneziaWG(data.Id)
+	}
+	return needRestart, nil
 }
 
 
@@ -1292,7 +1356,7 @@ func (s *InboundService) removeNodeClientForInbound(db *gorm.DB, email string, i
 
 // syncNodeClientOnUpdate keeps the node_clients table, linked client_traffics rows,
 // and other linked inbounds' settings in sync when a client is updated via UpdateInboundClient.
-func (s *InboundService) syncNodeClientOnUpdate(tx *gorm.DB, oldEmail string, client *model.Client, currentInboundId int) error {
+func (s *InboundService) syncNodeClientOnUpdate(tx *gorm.DB, oldEmail string, client *model.Client, currentInboundId int, sessions ...*HotSyncSession) error {
 	lookupEmail := oldEmail
 	if lookupEmail == "" {
 		lookupEmail = client.Email
@@ -1467,16 +1531,31 @@ func (s *InboundService) syncNodeClientOnUpdate(tx *gorm.DB, oldEmail string, cl
 			if s.updateClientInInboundSettings(&otherInbound, lookupEmail, client) {
 				_ = tx.Model(&model.Inbound{}).Where("id = ?", otherInbound.Id).Update("settings", otherInbound.Settings).Error
 			}
-			if p != nil && p.IsRunning() && client.Enable {
-				var xrayApi xray.XrayAPI
-				if err := xrayApi.Init(p.GetAPIPort()); err == nil {
-					flow := l.Flow
-					if flow == "" {
-						flow = client.Flow
-					}
-					_ = s.nodeClientService.hotAddUserToInbound(&xrayApi, &otherInbound, &nc, flow)
-					xrayApi.Close()
+			var hs *HotSyncSession
+			ownSession := false
+			if len(sessions) > 0 && sessions[0] != nil {
+				hs = sessions[0]
+			} else {
+				hs = NewHotSyncSession()
+				ownSession = true
+			}
+			if !client.Enable {
+				hs.RemoveUser(&otherInbound, lookupEmail)
+				if nc.Email != "" && !strings.EqualFold(nc.Email, lookupEmail) {
+					hs.RemoveUser(&otherInbound, nc.Email)
 				}
+			} else {
+				if lookupEmail != "" && nc.Email != "" && !strings.EqualFold(lookupEmail, nc.Email) {
+					hs.RemoveUser(&otherInbound, lookupEmail)
+				}
+				flow := l.Flow
+				if flow == "" {
+					flow = client.Flow
+				}
+				hs.AddNodeClient(&otherInbound, &nc, flow)
+			}
+			if ownSession {
+				_ = hs.Flush()
 			}
 		}
 	}
@@ -1656,25 +1735,10 @@ func (s *InboundService) DelInboundClient(inboundId int, clientId string) (bool,
 			logger.Error("Get stats error")
 			return false, err
 		}
-		if needApiDel && notDepleted && oldInbound.Protocol != "amneziawg" && oldInbound.Protocol != "mtproto" && oldInbound.Protocol != model.AmneziaWG && oldInbound.Protocol != model.MTProto {
-			if p != nil && p.IsRunning() {
-				s.xrayApi.Init(p.GetAPIPort())
-				err1 := s.xrayApi.RemoveUser(oldInbound.Tag, email)
-				if err1 == nil {
-					logger.Debug("Client deleted by api:", email)
-					needRestart = false
-				} else {
-					if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", email)) {
-						logger.Debug("User is already deleted. Nothing to do more...")
-					} else {
-						logger.Debug("Error in deleting client by api:", err1)
-						needRestart = true
-					}
-				}
-				s.xrayApi.Close()
-			} else {
-				needRestart = true
-			}
+		if needApiDel && notDepleted {
+			hs := NewHotSyncSession()
+			hs.RemoveUser(oldInbound, email)
+			needRestart = hs.Flush()
 		}
 
 		// Remove NodeClient / NodeClientLink so the client disappears from the panel.
@@ -1865,15 +1929,15 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 	}
 	db := database.GetDB()
 	tx := db.Begin()
+	committed := false
 
 	defer func() {
-		if err != nil {
+		if !committed {
 			tx.Rollback()
-		} else {
-			tx.Commit()
 		}
 	}()
 
+	hs := NewHotSyncSession()
 	if len(clients[0].Email) > 0 {
 		if len(oldEmail) > 0 {
 			err = s.UpdateClientStat(tx, oldEmail, &clients[0])
@@ -1881,7 +1945,7 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 				return false, err
 			}
 
-			if err := s.syncNodeClientOnUpdate(tx, oldEmail, &clients[0], data.Id); err != nil {
+			if err := s.syncNodeClientOnUpdate(tx, oldEmail, &clients[0], data.Id, hs); err != nil {
 				logger.Warningf("UpdateInboundClient: syncNodeClientOnUpdate failed for %s: %v", clients[0].Email, err)
 			}
 
@@ -1964,7 +2028,7 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 			}
 		} else {
 			s.AddClientStat(tx, data.Id, &clients[0])
-			if err := s.syncNodeClientOnUpdate(tx, "", &clients[0], data.Id); err != nil {
+			if err := s.syncNodeClientOnUpdate(tx, "", &clients[0], data.Id, hs); err != nil {
 				logger.Warningf("UpdateInboundClient: syncNodeClientOnUpdate failed for %s: %v", clients[0].Email, err)
 			}
 		}
@@ -1978,94 +2042,66 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 			return false, err
 		}
 	}
-	needRestart := false
 	if len(oldEmail) > 0 {
-		if p != nil && p.IsRunning() && oldInbound.Protocol != "amneziawg" && oldInbound.Protocol != "mtproto" && oldInbound.Protocol != model.AmneziaWG && oldInbound.Protocol != model.MTProto {
-			s.xrayApi.Init(p.GetAPIPort())
-			if oldClients[clientIndex].Enable {
-				err1 := s.xrayApi.RemoveUser(oldInbound.Tag, oldEmail)
-				if err1 == nil {
-					logger.Debug("Old client deleted by api:", oldEmail)
+		if oldClients[clientIndex].Enable {
+			hs.RemoveUser(oldInbound, oldEmail)
+		}
+		if clients[0].Enable {
+			userMap, ok := BuildClientUserMap(oldInbound, &clients[0])
+			if !ok {
+				if oldInbound.NodeId > 0 {
+					hs.MarkNodeDirty(oldInbound.NodeId)
 				} else {
-					if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", oldEmail)) {
-						logger.Debug("User is already deleted. Nothing to do more...")
-					} else {
-						logger.Debug("Error in deleting client by api:", err1)
-						needRestart = true
-					}
+					hs.MarkLocalRestart()
 				}
+			} else {
+				hs.AddRawUser(oldInbound, userMap, clients[0].Email)
 			}
-			if clients[0].Enable {
-				cipher := ""
-				if oldInbound.Protocol == "shadowsocks" {
-					if m, ok := oldSettings["method"].(string); ok {
-						cipher = m
-					}
-				}
-				pwd := clients[0].Password
-				if oldInbound.Protocol == "shadowsocks" && clients[0].SSPassword != "" {
-					pwd = clients[0].SSPassword
-				}
-				pass := clients[0].Pass
-				if oldInbound.Protocol == "masque" {
-					if clients[0].MasquePass != "" {
-						pass = clients[0].MasquePass
-						pwd = clients[0].MasquePass
-					} else if pass != "" {
-						pwd = pass
-					}
-				}
-				err1 := s.xrayApi.AddUser(string(oldInbound.Protocol), oldInbound.Tag, map[string]interface{}{
-					"email":        clients[0].Email,
-					"id":           clients[0].ID,
-					"publicKey":    clients[0].PublicKey,
-					"privateKey":   clients[0].PrivateKey,
-					"allowedIPs":   clients[0].AllowedIPs,
-					"psk":          clients[0].Psk,
-					"preSharedKey": clients[0].PreSharedKey,
-					"keepAlive":    strconv.Itoa(clients[0].KeepAlive),
-					"security":     clients[0].Security,
-					"flow":         clients[0].Flow,
-					"auth":         clients[0].Auth,
-					"password":     pwd,
-					"pass":         pass,
-					"cipher":       cipher,
-				})
-				if err1 == nil {
-					logger.Debug("Client edited by api:", clients[0].Email)
-				} else {
-					if strings.Contains(err1.Error(), "already exists") {
-						logger.Debug("User already exists in Xray:", clients[0].Email)
-					} else {
-						logger.Debug("Error in adding client by api:", err1)
-						needRestart = true
-					}
-				}
+		} else if isNonXraySidecarProtocol(oldInbound.Protocol) {
+			if oldInbound.NodeId > 0 {
+				hs.MarkNodeDirty(oldInbound.NodeId)
+			} else {
+				hs.MarkLocalRestart()
 			}
-			s.xrayApi.Close()
-		} else if oldInbound.Protocol == "amneziawg" || oldInbound.Protocol == "mtproto" || oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == model.MTProto {
-			needRestart = true
 		}
 	} else {
 		logger.Debug("Client old email not found")
-		needRestart = true
-	}
-	saveErr := tx.Save(oldInbound).Error
-	if saveErr == nil {
-		if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
-			s.applyLocalMtproto(data.Id)
-		} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
-			s.applyLocalAmneziaWG(data.Id)
+		if oldInbound.NodeId > 0 {
+			hs.MarkNodeDirty(oldInbound.NodeId)
+		} else {
+			hs.MarkLocalRestart()
 		}
 	}
-	return needRestart, saveErr
+
+	saveErr := tx.Save(oldInbound).Error
+	if saveErr != nil {
+		return false, saveErr
+	}
+	if err = tx.Commit().Error; err != nil {
+		return false, err
+	}
+	committed = true
+
+	needRestart := hs.Flush()
+	if oldInbound.Protocol == model.MTProto || oldInbound.Protocol == "mtproto" {
+		s.applyLocalMtproto(data.Id)
+	} else if oldInbound.Protocol == model.AmneziaWG || oldInbound.Protocol == "amneziawg" {
+		s.applyLocalAmneziaWG(data.Id)
+	}
+	return needRestart, nil
 }
 
 func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic) (error, bool) {
+	return s.AddTrafficFromSource(inboundTraffics, clientTraffics, true)
+}
+
+func (s *InboundService) AddTrafficFromSource(inboundTraffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic, updateLocalOnline bool) (error, bool) {
 	db := database.GetDB()
 	var needRestart0, needRestart1, needRestart2 bool
+	var hs *HotSyncSession
 
 	err := database.ExecWithRetry(3, func() error {
+		hs = NewHotSyncSession()
 		tx := db.Begin()
 		defer func() {
 			if r := recover(); r != nil {
@@ -2077,28 +2113,28 @@ func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraff
 			tx.Rollback()
 			return err
 		}
-		if err := s.addClientTraffic(tx, clientTraffics); err != nil {
+		if err := s.addClientTraffic(tx, clientTraffics, updateLocalOnline); err != nil {
 			tx.Rollback()
 			return err
 		}
 
 		var err error
 		var count int64
-		needRestart0, count, err = s.autoRenewClients(tx)
+		needRestart0, count, err = s.autoRenewClients(tx, hs)
 		if err != nil {
 			logger.Warning("Error in renew clients:", err)
 		} else if count > 0 {
 			logger.Debugf("%v clients renewed", count)
 		}
 
-		needRestart1, count, err = s.disableInvalidClients(tx)
+		needRestart1, count, err = s.disableInvalidClients(tx, hs)
 		if err != nil {
 			logger.Warning("Error in disabling invalid clients:", err)
 		} else if count > 0 {
 			logger.Debugf("%v clients disabled", count)
 		}
 
-		needRestart2, count, err = s.disableInvalidInbounds(tx)
+		needRestart2, count, err = s.disableInvalidInbounds(tx, hs)
 		if err != nil {
 			logger.Warning("Error in disabling invalid inbounds:", err)
 		} else if count > 0 {
@@ -2107,6 +2143,10 @@ func (s *InboundService) AddTraffic(inboundTraffics []*xray.Traffic, clientTraff
 
 		return tx.Commit().Error
 	})
+
+	if err == nil && hs != nil && hs.Flush() {
+		needRestart0 = true
+	}
 
 	return err, (needRestart0 || needRestart1 || needRestart2)
 }
@@ -2133,10 +2173,10 @@ func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic
 	return nil
 }
 
-func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTraffic) (err error) {
+func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTraffic, updateLocalOnline bool) (err error) {
 	if len(traffics) == 0 {
 		// Empty onlineUsers
-		if p != nil {
+		if updateLocalOnline && p != nil {
 			p.SetOnlineClients(nil)
 		}
 		return nil
@@ -2253,8 +2293,8 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 		onlineClients = append(onlineClients, email)
 	}
 
-	// Publish online clients
-	if p != nil {
+	// Publish online clients for local Xray only when sourced locally
+	if updateLocalOnline && p != nil {
 		p.SetOnlineClients(onlineClients)
 	}
 
@@ -2546,11 +2586,11 @@ func (s *InboundService) ensureClientTrafficRowsForNodeClients(tx *gorm.DB, emai
 	return nil
 }
 
-func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
+func (s *InboundService) autoRenewClients(tx *gorm.DB, hs *HotSyncSession) (bool, int64, error) {
 	// check for time expired
 	var traffics []*xray.ClientTraffic
 	now := time.Now().Unix() * 1000
-	var err, err1 error
+	var err error
 
 	err = tx.Model(xray.ClientTraffic{}).Where("reset > 0 and expiry_time > 0 and expiry_time <= ?", now).Find(&traffics).Error
 	if err != nil {
@@ -2563,11 +2603,10 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 
 	var inbound_ids []int
 	var inbounds []*model.Inbound
-	needRestart := false
 	var clientsToAdd []struct {
-		protocol string
-		tag      string
-		client   map[string]interface{}
+		inbound *model.Inbound
+		email   string
+		client  map[string]interface{}
 	}
 
 	for _, traffic := range traffics {
@@ -2612,15 +2651,24 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 					}
 					if !traffic.Enable {
 						traffics[traffic_index].Enable = true
+						userCopy := make(map[string]interface{}, len(c)+1)
+						for k, v := range c {
+							userCopy[k] = v
+						}
+						if inbounds[inbound_index].Protocol == model.Shadowsocks || inbounds[inbound_index].Protocol == "shadowsocks" {
+							if m, ok := settings["method"].(string); ok {
+								userCopy["cipher"] = m
+							}
+						}
 						clientsToAdd = append(clientsToAdd,
 							struct {
-								protocol string
-								tag      string
-								client   map[string]interface{}
+								inbound *model.Inbound
+								email   string
+								client  map[string]interface{}
 							}{
-								protocol: string(inbounds[inbound_index].Protocol),
-								tag:      inbounds[inbound_index].Tag,
-								client:   c,
+								inbound: inbounds[inbound_index],
+								email:   cEmail,
+								client:  userCopy,
 							})
 					}
 					rawClients[client_index] = interface{}(c)
@@ -2647,18 +2695,8 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 	if err != nil {
 		return false, 0, err
 	}
-	if p != nil && p.IsRunning() {
-		err1 = s.xrayApi.Init(p.GetAPIPort())
-		if err1 != nil {
-			return true, int64(len(traffics)), nil
-		}
-		for _, clientToAdd := range clientsToAdd {
-			err1 = s.xrayApi.AddUser(clientToAdd.protocol, clientToAdd.tag, clientToAdd.client)
-			if err1 != nil {
-				needRestart = true
-			}
-		}
-		s.xrayApi.Close()
+	for _, clientToAdd := range clientsToAdd {
+		hs.AddRawUser(clientToAdd.inbound, clientToAdd.client, clientToAdd.email)
 	}
 
 	// Auto-renew NodeClients whose reset interval has elapsed
@@ -2666,24 +2704,44 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB) (bool, int64, error) {
 		logger.Warning("Error in auto-renewing node clients:", err)
 	}
 
-	return needRestart, int64(len(traffics)), nil
+	return false, int64(len(traffics)), nil
 }
 
-func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error) {
+func (s *InboundService) disableInvalidInbounds(tx *gorm.DB, hs *HotSyncSession) (bool, int64, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
 
-	if p != nil && p.IsRunning() {
-		var tags []string
-		err := tx.Table("inbounds").
-			Select("inbounds.tag").
-			Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ?", now, true).
-			Scan(&tags).Error
-		if err != nil {
-			return false, 0, err
+	var targets []struct {
+		Tag    string
+		NodeId int
+	}
+	err := tx.Table("inbounds").
+		Select("inbounds.tag, inbounds.node_id").
+		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ?", now, true).
+		Scan(&targets).Error
+	if err != nil {
+		return false, 0, err
+	}
+
+	var localTags []string
+	for _, target := range targets {
+		if target.NodeId > 0 {
+			if hs != nil {
+				hs.MarkNodeDirty(target.NodeId)
+			} else {
+				MarkNodeDirty(target.NodeId)
+				go func(id int) {
+					_ = SyncNode(id, false)
+				}(target.NodeId)
+			}
+		} else {
+			localTags = append(localTags, target.Tag)
 		}
+	}
+
+	if len(localTags) > 0 && p != nil && p.IsRunning() {
 		s.xrayApi.Init(p.GetAPIPort())
-		for _, tag := range tags {
+		for _, tag := range localTags {
 			err1 := s.xrayApi.DelInbound(tag)
 			if err1 == nil {
 				logger.Debug("Inbound disabled by api:", tag)
@@ -2698,22 +2756,23 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB) (bool, int64, error
 	result := tx.Model(model.Inbound{}).
 		Where("((total > 0 and up + down >= total) or (expiry_time > 0 and expiry_time <= ?)) and enable = ?", now, true).
 		Update("enable", false)
-	err := result.Error
+	err = result.Error
 	count := result.RowsAffected
 	return needRestart, count, err
 }
 
-func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error) {
+func (s *InboundService) disableInvalidClients(tx *gorm.DB, hs *HotSyncSession) (bool, int64, error) {
 	now := time.Now().Unix() * 1000
 	needRestart := false
 
 	var results []struct {
-		Tag   string
-		Email string
+		Tag    string
+		NodeId int
+		Email  string
 	}
 
 	err := tx.Table("inbounds").
-		Select("inbounds.tag, client_traffics.email").
+		Select("inbounds.tag, inbounds.node_id, client_traffics.email").
 		Joins("JOIN client_traffics ON inbounds.id = client_traffics.inbound_id").
 		Where("((client_traffics.total > 0 AND client_traffics.up + client_traffics.down >= client_traffics.total) OR (client_traffics.expiry_time > 0 AND client_traffics.expiry_time <= ?)) AND client_traffics.enable = ?", now, true).
 		Scan(&results).Error
@@ -2721,26 +2780,14 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		return false, 0, err
 	}
 
-	tagsToReload := make(map[string]bool)
-	if p != nil && p.IsRunning() && len(results) > 0 {
-		s.xrayApi.Init(p.GetAPIPort())
-		for _, result := range results {
-			err1 := s.xrayApi.RemoveUser(result.Tag, result.Email)
-			if err1 == nil {
-				logger.Debug("Client disabled by api:", result.Email)
-				tagsToReload[result.Tag] = true
-			} else {
-				if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", result.Email)) ||
-					strings.Contains(err1.Error(), "not found") {
-					logger.Debug("User is already disabled. Nothing to do more...")
-					tagsToReload[result.Tag] = true
-				} else {
-					logger.Debug("Error in disabling client by api:", err1)
-					needRestart = true
-				}
-			}
+	hasLocalClient := false
+	for _, result := range results {
+		if result.NodeId == 0 {
+			hasLocalClient = true
 		}
-		s.xrayApi.Close()
+		if hs != nil {
+			hs.RemoveUser(&model.Inbound{Tag: result.Tag, NodeId: result.NodeId}, result.Email)
+		}
 	}
 
 	result := tx.Model(xray.ClientTraffic{}).
@@ -2748,10 +2795,10 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 		Update("enable", false)
 	err = result.Error
 	count := result.RowsAffected
-	if count > 0 {
+	if count > 0 && hasLocalClient {
 		// Removing credentials prevents new authentication, but Xray does not
 		// expose an API for closing this user's existing connections. Restart the
-		// core immediately so an exhausted client cannot keep transferring data.
+		// local core immediately so an exhausted client cannot keep transferring data.
 		needRestart = true
 	}
 
@@ -2768,9 +2815,6 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB) (bool, int64, error)
 }
 
 func (s *InboundService) HotReloadInboundByTag(tag string, txs ...*gorm.DB) error {
-	if p == nil || !p.IsRunning() {
-		return nil
-	}
 	db := database.GetDB()
 	if len(txs) > 0 && txs[0] != nil {
 		db = txs[0]
@@ -2778,6 +2822,12 @@ func (s *InboundService) HotReloadInboundByTag(tag string, txs ...*gorm.DB) erro
 	var inbound model.Inbound
 	if err := db.Where("tag = ?", tag).First(&inbound).Error; err != nil {
 		return err
+	}
+	if inbound.NodeId > 0 {
+		return SyncNode(inbound.NodeId, false)
+	}
+	if p == nil || !p.IsRunning() {
+		return nil
 	}
 
 	s.xrayApi.Init(p.GetAPIPort())
@@ -3938,80 +3988,35 @@ func (s *InboundService) ResetClientTraffic(id int, clientEmail string) (bool, e
 	if inboundId > 0 {
 		inbound, err := s.GetInbound(inboundId)
 		if err == nil {
-			if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG || inbound.Protocol == "mtproto" || inbound.Protocol == "amneziawg" {
-				needRestart = true
+			hs := NewHotSyncSession()
+			if isNonXraySidecarProtocol(inbound.Protocol) {
+				if inbound.NodeId > 0 {
+					hs.MarkNodeDirty(inbound.NodeId)
+				} else {
+					hs.MarkLocalRestart()
+				}
 			} else {
 				clients, err := s.GetClients(inbound)
 				if err == nil {
 					for _, client := range clients {
 						if strings.EqualFold(client.Email, clientEmail) {
-							if p != nil && p.IsRunning() {
-								s.xrayApi.Init(p.GetAPIPort())
-								cipher := ""
-								if string(inbound.Protocol) == "shadowsocks" {
-									var oldSettings map[string]interface{}
-									_ = json.Unmarshal([]byte(inbound.Settings), &oldSettings)
-									if m, ok := oldSettings["method"].(string); ok {
-										cipher = m
-									}
-								}
-								pwd := client.Password
-								if inbound.Protocol == model.Shadowsocks && client.SSPassword != "" {
-									pwd = client.SSPassword
-								}
-								pass := client.Pass
-								if inbound.Protocol == model.Masque {
-									if client.MasquePass != "" {
-										pass = client.MasquePass
-										pwd = client.MasquePass
-									} else if pass != "" {
-										pwd = pass
-									}
-								}
-								psk := client.PreSharedKey
-								if psk == "" {
-									psk = client.Psk
-								}
-								err1 := s.xrayApi.AddUser(string(inbound.Protocol), inbound.Tag, map[string]interface{}{
-									"email":        client.Email,
-									"id":           client.ID,
-									"publicKey":    client.PublicKey,
-									"privateKey":   client.PrivateKey,
-									"allowedIPs":   client.AllowedIPs,
-									"psk":          psk,
-									"preSharedKey": psk,
-									"keepAlive":    strconv.Itoa(client.KeepAlive),
-									"security":     client.Security,
-									"flow":         client.Flow,
-									"auth":         client.Auth,
-									"password":     pwd,
-									"pass":         pass,
-									"cipher":       cipher,
-								})
-								if err1 == nil {
-									logger.Debug("Client enabled due to reset traffic:", clientEmail)
+							userMap, ok := BuildClientUserMap(inbound, &client)
+							if !ok {
+								if inbound.NodeId > 0 {
+									hs.MarkNodeDirty(inbound.NodeId)
 								} else {
-									if strings.Contains(err1.Error(), "already exists") {
-										logger.Debug("Client already exists in Xray:", clientEmail)
-									} else {
-										logger.Debug("Error in enabling client by api:", err1)
-										needRestart = true
-									}
+									hs.MarkLocalRestart()
 								}
-								s.xrayApi.Close()
 							} else {
-								needRestart = true
+								hs.AddRawUser(inbound, userMap, client.Email)
 							}
 							break
 						}
 					}
 				}
 			}
+			needRestart = hs.Flush()
 		}
-	}
-
-	if needRestart {
-		isNeedXrayRestart.Store(true)
 	}
 
 	return needRestart, nil
@@ -4029,7 +4034,7 @@ func (s *InboundService) ResetAllClientTraffics(id int) error {
 		whereText += " = ?"
 	}
 
-	return database.ExecWithRetry(5, func() error {
+	err := database.ExecWithRetry(5, func() error {
 		tx := db.Begin()
 		defer func() {
 			if r := recover(); r != nil {
@@ -4056,6 +4061,18 @@ func (s *InboundService) ResetAllClientTraffics(id int) error {
 
 		return tx.Commit().Error
 	})
+	if err == nil {
+		if id == -1 {
+			go SyncAllEnabledNodes(false)
+		} else if id > 0 {
+			if inbound, ibErr := s.GetInbound(id); ibErr == nil && inbound != nil && inbound.NodeId > 0 {
+				go func(nid int) {
+					_ = SyncNode(nid, false)
+				}(inbound.NodeId)
+			}
+		}
+	}
+	return err
 }
 
 func (s *InboundService) ResetAllTraffics() error {
@@ -4102,6 +4119,7 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 		inboundEmails[ct.InboundId] = append(inboundEmails[ct.InboundId], ct.Email)
 	}
 
+	hs := NewHotSyncSession()
 	for inboundId, emails := range inboundEmails {
 		oldInbound, err := s.GetInbound(inboundId)
 		if err != nil || oldInbound == nil {
@@ -4147,12 +4165,16 @@ func (s *InboundService) DelDepletedClients(id int) (err error) {
 		for _, email := range emails {
 			_ = s.DelClientIPs(db, email)
 			s.removeNodeClientForInbound(db, email, inboundId)
+			if oldInbound.NodeId > 0 {
+				hs.RemoveUser(oldInbound, email)
+			}
 		}
 	}
 
 	_ = db.Where(whereText+" and ((expiry_time > 0 and expiry_time <= ?) OR (total > 0 and (up + down) >= total))", id, now).
 		Delete(xray.ClientTraffic{}).Error
 
+	_ = hs.Flush()
 	return nil
 }
 
@@ -4331,34 +4353,24 @@ func (s *InboundService) UpdateClientTrafficByEmail(email string, upload int64, 
 			return err
 		}
 
-		if ct.Enable != newEnable && p != nil && p.IsRunning() {
-			if nc.Id > 0 {
-				var xrayApi xray.XrayAPI
-				if err := xrayApi.Init(p.GetAPIPort()); err == nil {
-					defer xrayApi.Close()
-					links, _ := s.nodeClientService.GetLinks(*ct.NodeClientId)
-					for _, l := range links {
-						var inbound model.Inbound
-						if db.First(&inbound, l.InboundId).Error == nil {
-							if newEnable {
-								flow := l.Flow
-								if flow == "" {
-									flow = nc.Flow
-								}
-								if s.nodeClientService.hotAddUserToInbound(&xrayApi, &inbound, &nc, flow) {
-									isNeedXrayRestart.Store(true)
-								}
-							} else {
-								if s.nodeClientService.hotRemoveUserFromInbound(&xrayApi, &inbound, nc.Email) {
-									isNeedXrayRestart.Store(true)
-								}
-							}
+		if ct.Enable != newEnable && nc.Id > 0 {
+			hs := NewHotSyncSession()
+			links, _ := s.nodeClientService.GetLinks(*ct.NodeClientId)
+			for _, l := range links {
+				var inbound model.Inbound
+				if db.First(&inbound, l.InboundId).Error == nil {
+					if newEnable {
+						flow := l.Flow
+						if flow == "" {
+							flow = nc.Flow
 						}
+						hs.AddNodeClient(&inbound, &nc, flow)
+					} else {
+						hs.RemoveUser(&inbound, nc.Email)
 					}
-				} else {
-					isNeedXrayRestart.Store(true)
 				}
 			}
+			_ = hs.Flush()
 		}
 		return nil
 	}
@@ -4373,52 +4385,33 @@ func (s *InboundService) UpdateClientTrafficByEmail(email string, upload int64, 
 		return err
 	}
 
-	if ct.Enable != newEnable && p != nil && p.IsRunning() && ct.InboundId > 0 {
+	if ct.Enable != newEnable && ct.InboundId > 0 {
 		inbound, err := s.GetInbound(ct.InboundId)
 		if err == nil {
-			var xrayApi xray.XrayAPI
-			if err := xrayApi.Init(p.GetAPIPort()); err == nil {
-				defer xrayApi.Close()
-				if newEnable {
-					clients, err := s.GetClients(inbound)
-					if err == nil {
-						for _, client := range clients {
-							if strings.EqualFold(client.Email, email) && client.Enable {
-								cipher := ""
-								if string(inbound.Protocol) == "shadowsocks" {
-									var oldSettings map[string]interface{}
-									_ = json.Unmarshal([]byte(inbound.Settings), &oldSettings)
-									if m, ok := oldSettings["method"].(string); ok {
-										cipher = m
-									}
+			hs := NewHotSyncSession()
+			if newEnable {
+				clients, err := s.GetClients(inbound)
+				if err == nil {
+					for _, client := range clients {
+						if strings.EqualFold(client.Email, email) && client.Enable {
+							userMap, ok := BuildClientUserMap(inbound, &client)
+							if !ok {
+								if inbound.NodeId > 0 {
+									hs.MarkNodeDirty(inbound.NodeId)
+								} else {
+									hs.MarkLocalRestart()
 								}
-								if err1 := xrayApi.AddUser(string(inbound.Protocol), inbound.Tag, map[string]interface{}{
-									"email":        client.Email,
-									"id":           client.ID,
-									"publicKey":    client.PublicKey,
-									"privateKey":   client.PrivateKey,
-									"allowedIPs":   client.AllowedIPs,
-									"psk":          client.Psk,
-									"preSharedKey": client.PreSharedKey,
-									"keepAlive":    strconv.Itoa(client.KeepAlive),
-									"security":     client.Security,
-									"flow":         client.Flow,
-									"auth":         client.Auth,
-									"password":     client.Password,
-									"cipher":       cipher,
-								}); err1 != nil {
-									isNeedXrayRestart.Store(true)
-								}
-								break
+							} else {
+								hs.AddRawUser(inbound, userMap, client.Email)
 							}
+							break
 						}
 					}
-				} else {
-					if err1 := xrayApi.RemoveUser(inbound.Tag, email); err1 != nil {
-						isNeedXrayRestart.Store(true)
-					}
 				}
+			} else {
+				hs.RemoveUser(inbound, email)
 			}
+			_ = hs.Flush()
 		}
 	}
 
@@ -4729,10 +4722,38 @@ func (s *InboundService) MigrateDB() {
 }
 
 func (s *InboundService) GetOnlineClients() []string {
-	if p == nil {
-		return nil
+	var local []string
+	if p != nil {
+		local = p.GetOnlineClients()
 	}
-	return p.GetOnlineClients()
+	remote := GetRemoteOnlineClients()
+	if len(remote) == 0 {
+		return local
+	}
+	if len(local) == 0 {
+		return remote
+	}
+	seen := make(map[string]struct{}, len(local)+len(remote))
+	merged := make([]string, 0, len(local)+len(remote))
+	for _, email := range local {
+		if email == "" {
+			continue
+		}
+		if _, ok := seen[email]; !ok {
+			seen[email] = struct{}{}
+			merged = append(merged, email)
+		}
+	}
+	for _, email := range remote {
+		if email == "" {
+			continue
+		}
+		if _, ok := seen[email]; !ok {
+			seen[email] = struct{}{}
+			merged = append(merged, email)
+		}
+	}
+	return merged
 }
 
 func (s *InboundService) DelInboundClientByEmail(inboundId int, email string) (bool, error) {
@@ -4812,23 +4833,9 @@ func (s *InboundService) DelInboundClientByEmail(inboundId int, email string) (b
 	// remove stats too
 	if len(email) > 0 {
 		if needApiDel {
-			if p != nil && p.IsRunning() {
-				s.xrayApi.Init(p.GetAPIPort())
-				if err1 := s.xrayApi.RemoveUser(oldInbound.Tag, email); err1 == nil {
-					logger.Debug("Client deleted by api:", email)
-					needRestart = false
-				} else {
-					if strings.Contains(err1.Error(), fmt.Sprintf("User %s not found.", email)) {
-						logger.Debug("User is already deleted. Nothing to do more...")
-					} else {
-						logger.Debug("Error in deleting client by api:", err1)
-						needRestart = true
-					}
-				}
-				s.xrayApi.Close()
-			} else {
-				needRestart = true
-			}
+			hs := NewHotSyncSession()
+			hs.RemoveUser(oldInbound, email)
+			needRestart = hs.Flush()
 		}
 
 		// Remove NodeClient / NodeClientLink so the client disappears from the panel.

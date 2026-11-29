@@ -1,0 +1,1203 @@
+<!DOCTYPE html>
+<html lang="en">
+{{ template "head" . }}
+<style>
+    @media (min-width: 769px) {
+        .ant-layout-content {
+            margin: 24px 16px;
+        }
+    }
+
+    @media (max-width: 768px) {
+        .ant-card-body {
+            padding: .5rem;
+        }
+    }
+
+    .node-status-dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        margin-right: 6px;
+    }
+
+    .node-status-dot.connected {
+        background: #10b981;
+        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+    }
+
+    .node-status-dot.offline {
+        background: #ef4444;
+    }
+
+    .node-status-dot.disabled {
+        background: #9ca3af;
+    }
+
+    .node-status-dot.xray_stopped {
+        background: #f59e0b;
+    }
+
+    .node-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .node-toolbar-left,
+    .node-toolbar-right {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .node-addr-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 3px;
+        padding: 1px 8px;
+        border-radius: 9999px;
+        font-size: 11px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        background: var(--ui-surface-muted);
+        border: 1px solid var(--ui-border);
+        color: var(--ui-text-muted);
+        cursor: pointer;
+        transition: border-color 0.2s, color 0.2s;
+    }
+
+    .node-addr-pill:hover {
+        border-color: var(--ui-primary);
+        color: var(--ui-primary);
+    }
+
+    .node-res-block {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 170px;
+    }
+
+    .node-res-metric {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 11px;
+    }
+
+    .node-res-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        color: var(--ui-text-muted);
+    }
+
+    .node-res-head strong {
+        color: var(--ui-text);
+        font-weight: 600;
+    }
+
+    .node-res-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 2px;
+    }
+
+    .node-empty-wrap {
+        padding: 36px 16px;
+        text-align: center;
+        border: 1px dashed var(--ui-border);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-muted);
+    }
+
+    .node-onboarding-steps {
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 16px 0 20px;
+    }
+
+    .node-onboarding-step {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        border-radius: 9999px;
+        font-size: 12px;
+        background: var(--ui-surface);
+        border: 1px solid var(--ui-border);
+        color: var(--ui-text);
+    }
+
+    .node-step-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        font-size: 11px;
+        font-weight: 700;
+        background: var(--ui-primary);
+        color: #fff;
+    }
+
+    .node-modal-section {
+        background: var(--ui-surface-muted);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+        padding: 14px 16px 6px;
+        margin-bottom: 14px;
+    }
+
+    .node-modal-section:last-child {
+        margin-bottom: 0;
+    }
+
+    .node-modal-section .ant-form-item {
+        margin-bottom: 12px;
+    }
+
+    .node-modal-section .ant-form-item-label {
+        padding-bottom: 4px;
+        line-height: 1.35;
+    }
+
+    .node-switch-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+        border-radius: 8px;
+        background: var(--ui-surface);
+        border: 1px solid var(--ui-border);
+    }
+
+    .node-switch-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--ui-text);
+        line-height: 1.35;
+    }
+
+    .node-switch-desc {
+        font-size: 12px;
+        color: var(--ui-text-muted);
+        margin-top: 2px;
+        line-height: 1.4;
+    }
+
+    .node-coeff-presets {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-left: 8px;
+        flex-wrap: wrap;
+    }
+
+    .node-coeff-chip {
+        cursor: pointer;
+        user-select: none;
+        margin: 0 !important;
+        font-size: 11px;
+    }
+
+    .node-tpl-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .node-tpl-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .node-json-area {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+        font-size: 12px !important;
+        line-height: 1.5 !important;
+    }
+
+    .node-code-box {
+        background: #0b1220;
+        color: #e2e8f0;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 8px;
+        padding: 12px 14px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        line-height: 1.5;
+        max-height: 360px;
+        overflow: auto;
+        white-space: pre-wrap;
+        word-break: break-all;
+        margin: 0;
+    }
+</style>
+
+<body>
+<a-layout :class="themeSwitcher.currentTheme" id="app" v-cloak>
+    {{ template "commonSider" . }}
+    <a-layout id="content-layout">
+        <a-layout-content>
+            <a-spin :delay="400" :spinning="spinning" tip='{{ i18n "loading" }}'>
+                <transition appear name="list">
+                    <a-card hoverable class="page-stats-card">
+                        <div class="stats-items-wrap">
+                            <span class="stats-item">
+                                <a-icon type="cluster" style="color: #8b5cf6;"></a-icon>
+                                <span>{{ i18n "pages.nodes.totalNodes" }}:</span>
+                                <a-tag color="green">[[ stats.connected ]] / [[ nodes.length ]]</a-tag>
+                            </span>
+                            <span class="stats-item">
+                                <a-icon type="team" style="color: #06b6d4;"></a-icon>
+                                <span>{{ i18n "online" }}:</span>
+                                <a-tag color="blue">[[ stats.onlineUsers ]]</a-tag>
+                            </span>
+                            <span class="stats-item">
+                                <a-icon type="swap" style="color: #3b82f6;"></a-icon>
+                                <span>{{ i18n "pages.inbounds.totalDownUp" }}:</span>
+                                <a-tag color="green">↑[[ sizeFormat(stats.up) ]] / ↓[[ sizeFormat(stats.down) ]]</a-tag>
+                            </span>
+                            <span class="stats-item">
+                                <a-icon type="pie-chart" style="color: #10b981;"></a-icon>
+                                <span>{{ i18n "pages.inbounds.totalUsage" }}:</span>
+                                <a-tag color="green">[[ sizeFormat(stats.up + stats.down) ]]</a-tag>
+                            </span>
+                        </div>
+                    </a-card>
+                </transition>
+
+                <transition appear name="list">
+                    <a-card hoverable style="margin-top: 12px;">
+                        <div slot="title" class="node-toolbar">
+                            <div class="node-toolbar-left">
+                                <a-button @click="openAddModal" icon="plus" type="primary">
+                                    <template v-if="!isMobile">{{ i18n "pages.nodes.addNode" }}</template>
+                                </a-button>
+                                <a-button @click="syncAllNodes" icon="sync" :loading="syncingAll" v-if="nodes.length > 0">
+                                    <template v-if="!isMobile">{{ i18n "pages.nodes.syncAll" }}</template>
+                                </a-button>
+                                <a-radio-group v-if="nodes.length > 0" v-model="statusFilter" button-style="solid" :size="isMobile ? 'small' : 'default'">
+                                    <a-radio-button value="all">{{ i18n "all" }} ([[ nodes.length ]])</a-radio-button>
+                                    <a-radio-button value="connected">{{ i18n "pages.nodes.statusConnected" }}</a-radio-button>
+                                    <a-radio-button value="offline">{{ i18n "pages.nodes.statusOffline" }}</a-radio-button>
+                                    <a-radio-button value="disabled">{{ i18n "disabled" }}</a-radio-button>
+                                </a-radio-group>
+                            </div>
+                            <div class="node-toolbar-right">
+                                <a-input allow-clear placeholder='{{ i18n "search" }}' style="width: 210px;" v-model="searchKey" :size="isMobile ? 'small' : 'default'">
+                                    <a-icon slot="prefix" type="search" style="color: var(--ui-text-muted);"></a-icon>
+                                </a-input>
+                                <a-dropdown :trigger="['click']" placement="bottomRight">
+                                    <a-button :type="isAutoRefresh ? 'primary' : 'default'" :ghost="isAutoRefresh" :size="isMobile ? 'small' : 'default'">
+                                        <a-icon :spin="refreshing" type="sync"></a-icon>
+                                        <span v-if="isAutoRefresh && !isMobile" style="margin-left: 4px;">[[ refreshInterval / 1000 ]]s</span>
+                                    </a-button>
+                                    <a-menu slot="overlay" :theme="themeSwitcher.currentTheme">
+                                        <a-menu-item key="manual" @click="fetchNodes()">
+                                            <a-icon type="sync"></a-icon>
+                                            <span>{{ i18n "pages.inbounds.refresh" }}</span>
+                                        </a-menu-item>
+                                        <a-menu-divider></a-menu-divider>
+                                        <a-menu-item key="toggle" @click="toggleAutoRefresh">
+                                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
+                                                <span>{{ i18n "pages.inbounds.autoRefresh" }}</span>
+                                                <a-switch size="small" :checked="isAutoRefresh" @click.stop.prevent="toggleAutoRefresh"></a-switch>
+                                            </div>
+                                        </a-menu-item>
+                                        <template v-if="isAutoRefresh">
+                                            <a-menu-divider></a-menu-divider>
+                                            <a-menu-item v-for="sec in [5, 10, 30]" :key="'r-' + sec" @click="setRefreshInterval(sec * 1000)">
+                                                <span>[[ sec ]]s</span>
+                                                <a-icon type="check" v-if="refreshInterval === sec * 1000" style="margin-left: 8px; color: var(--ui-primary);"></a-icon>
+                                            </a-menu-item>
+                                        </template>
+                                    </a-menu>
+                                </a-dropdown>
+                            </div>
+                        </div>
+
+                        <div v-if="!spinning && nodes.length === 0" class="node-empty-wrap">
+                            <a-empty :description="false">
+                                <span slot="description">
+                                    <strong style="font-size: 15px; color: var(--ui-text);">{{ i18n "pages.nodes.title" }}</strong>
+                                    <div style="font-size: 12px; color: var(--ui-text-muted); margin-top: 4px;">
+                                        {{ i18n "pages.nodes.installHint" }}
+                                    </div>
+                                </span>
+                                <div class="node-onboarding-steps">
+                                    <span class="node-onboarding-step">
+                                        <span class="node-step-num">1</span>
+                                        <span>{{ i18n "pages.nodes.addNode" }}</span>
+                                    </span>
+                                    <span class="node-onboarding-step">
+                                        <span class="node-step-num">2</span>
+                                        <span>{{ i18n "pages.nodes.oneClickScript" }}</span>
+                                    </span>
+                                    <span class="node-onboarding-step">
+                                        <span class="node-step-num">3</span>
+                                        <span>{{ i18n "pages.inbounds.addInbound" }}</span>
+                                    </span>
+                                </div>
+                                <a-button type="primary" icon="plus" size="large" @click="openAddModal">
+                                    {{ i18n "pages.nodes.addNode" }}
+                                </a-button>
+                            </a-empty>
+                        </div>
+
+                        <a-table v-else
+                                 :columns="isMobile ? mobileColumns : columns"
+                                 :data-source="filteredNodes"
+                                 :pagination="{ pageSize: 25, hideOnSinglePage: true }"
+                                 :row-key="n => n.id"
+                                 :scroll="isMobile ? {} : { x: 980 }">
+                            <template slot="enable" slot-scope="text, record">
+                                <a-switch :checked="record.enable" @change="checked => toggleEnable(record, checked)"></a-switch>
+                            </template>
+
+                            <template slot="status" slot-scope="text, record">
+                                <a-tooltip :title="record.statusMessage || statusLabel(record.status)">
+                                    <a-tag :color="statusColor(record.status)" style="margin: 0;">
+                                        <span class="node-status-dot" :class="record.status"></span>
+                                        <span>[[ statusLabel(record.status) ]]</span>
+                                    </a-tag>
+                                </a-tooltip>
+                                <div style="font-size: 11px; color: var(--ui-text-muted); margin-top: 4px;">
+                                    <span v-if="record.status === 'connected' && record.pingMs > 0">[[ record.pingMs ]] ms</span>
+                                    <span v-if="record.status === 'connected' && record.pingMs > 0 && record.lastSeen > 0"> · </span>
+                                    <span v-if="record.lastSeen > 0">[[ formatLastSeen(record.lastSeen) ]]</span>
+                                </div>
+                            </template>
+
+                            <template slot="name" slot-scope="text, record">
+                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                    <strong style="font-size: 14px;">[[ record.name ]]</strong>
+                                    <a-tag v-if="record.usePanelTemplate" color="geekblue" style="margin: 0; font-size: 10px; line-height: 16px;">Panel Tpl</a-tag>
+                                </div>
+                                <div>
+                                    <span class="node-addr-pill" @click="copyText(record.address + ':' + record.port)" title="Copy">
+                                        <span>[[ record.address ]]:[[ record.port ]]</span>
+                                        <a-icon type="copy" style="font-size: 10px;"></a-icon>
+                                    </span>
+                                </div>
+                                <div v-if="record.statusMessage && record.status !== 'connected'" style="font-size: 11px; color: #ef4444; max-width: 260px; white-space: normal; margin-top: 4px;">
+                                    [[ record.statusMessage ]]
+                                </div>
+                            </template>
+
+                            <template slot="resources" slot-scope="text, record">
+                                <div v-if="record.enable && (record.status === 'connected' || record.xrayVersion)" class="node-res-block">
+                                    <div class="node-res-metric">
+                                        <div class="node-res-head">
+                                            <span>CPU</span>
+                                            <strong>[[ (record.cpuUsage || 0).toFixed(1) ]]%</strong>
+                                        </div>
+                                        <a-progress :percent="Math.min(100, Math.max(0, Math.round(record.cpuUsage || 0)))"
+                                                    :show-info="false" :stroke-width="5" size="small"
+                                                    :stroke-color="(record.cpuUsage || 0) > 85 ? '#ef4444' : '#3b82f6'"></a-progress>
+                                    </div>
+                                    <div class="node-res-metric" v-if="record.memTotal > 0">
+                                        <div class="node-res-head">
+                                            <span>RAM</span>
+                                            <strong>[[ sizeFormat(record.memUsed) ]] / [[ sizeFormat(record.memTotal) ]]</strong>
+                                        </div>
+                                        <a-progress :percent="memPercent(record)"
+                                                    :show-info="false" :stroke-width="5" size="small"
+                                                    :stroke-color="memPercent(record) > 85 ? '#f59e0b' : '#10b981'"></a-progress>
+                                    </div>
+                                    <div class="node-res-meta">
+                                        <a-tag color="purple" style="margin:0; font-size: 11px;">Xray [[ record.xrayVersion || '-' ]]</a-tag>
+                                        <a-tag v-if="record.uptime > 0" style="margin:0; font-size: 11px;">↑ [[ formatSecond(record.uptime) ]]</a-tag>
+                                    </div>
+                                </div>
+                                <span v-else style="color: var(--ui-text-muted);">-</span>
+                            </template>
+
+                            <template slot="usage" slot-scope="text, record">
+                                <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-bottom: 4px;">
+                                    <a-tag color="cyan" style="margin: 0;">
+                                        <a-icon type="team" style="margin-right: 4px;"></a-icon>[[ record.onlineCount || 0 ]]
+                                    </a-tag>
+                                    <a-tag color="orange" style="margin: 0;">x[[ record.usageCoefficient || 1 ]]</a-tag>
+                                </div>
+                                <div style="font-size: 12px; font-weight: 500;">
+                                    ↑[[ sizeFormat(record.up) ]] / ↓[[ sizeFormat(record.down) ]]
+                                </div>
+                            </template>
+
+                            <template slot="action" slot-scope="text, record">
+                                <div style="display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center;">
+                                    <a-tooltip title='{{ i18n "pages.nodes.installScript" }}'>
+                                        <a-button size="small" icon="code" type="primary" ghost @click="openInstallModal(record)"></a-button>
+                                    </a-tooltip>
+                                    <a-tooltip title='{{ i18n "pages.nodes.testConnection" }}'>
+                                        <a-button size="small" icon="api" :loading="busyNodeId === record.id && busyAction === 'test'" @click="testNode(record)"></a-button>
+                                    </a-tooltip>
+                                    <a-tooltip title='{{ i18n "pages.nodes.syncNode" }}'>
+                                        <a-button size="small" icon="sync" :loading="busyNodeId === record.id && busyAction === 'sync'" @click="syncNode(record, false)"></a-button>
+                                    </a-tooltip>
+                                    <a-dropdown :trigger="['click']">
+                                        <a-button size="small" icon="ellipsis"></a-button>
+                                        <a-menu slot="overlay" :theme="themeSwitcher.currentTheme" @click="a => handleMenuAction(a, record)">
+                                            <a-menu-item key="edit">
+                                                <a-icon type="edit"></a-icon> {{ i18n "edit" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="logs">
+                                                <a-icon type="file-text"></a-icon> {{ i18n "pages.nodes.logs" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="forceSync">
+                                                <a-icon type="cloud-upload"></a-icon> {{ i18n "pages.nodes.forceSync" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="stop">
+                                                <a-icon type="pause-circle"></a-icon> {{ i18n "pages.nodes.stopXray" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="regen">
+                                                <a-icon type="safety-certificate"></a-icon> {{ i18n "pages.nodes.regenerateCert" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="resetTraffic">
+                                                <a-icon type="retweet"></a-icon> {{ i18n "pages.inbounds.resetTraffic" }}
+                                            </a-menu-item>
+                                            <a-menu-divider></a-menu-divider>
+                                            <a-menu-item key="delete">
+                                                <span style="color: var(--ui-danger);"><a-icon type="delete"></a-icon> {{ i18n "delete" }}</span>
+                                            </a-menu-item>
+                                        </a-menu>
+                                    </a-dropdown>
+                                </div>
+                            </template>
+                        </a-table>
+                    </a-card>
+                </transition>
+            </a-spin>
+        </a-layout-content>
+    </a-layout>
+
+    <!-- Add / Edit Node Modal (wide layout, zero clipped labels) -->
+    <a-modal :class="themeSwitcher.currentTheme"
+             v-model="formModal.visible"
+             :title="formModalTitle"
+             :confirm-loading="formModal.saving"
+             :mask-closable="false"
+             ok-text='{{ i18n "sure" }}'
+             cancel-text='{{ i18n "cancel" }}'
+             @ok="saveNode"
+             wrap-class-name="panel-modal panel-modal-lg">
+        <a-form layout="vertical">
+            <div class="node-modal-section">
+                <div class="node-switch-card">
+                    <div>
+                        <div class="node-switch-title">{{ i18n "enable" }}</div>
+                        <div class="node-switch-desc">{{ i18n "pages.nodes.node" }}</div>
+                    </div>
+                    <a-switch v-model="formModal.form.enable"></a-switch>
+                </div>
+
+                <a-row :gutter="16">
+                    <a-col :md="12" :sm="24" :xs="24">
+                        <a-form-item label='{{ i18n "pages.nodes.name" }}' :required="true">
+                            <a-input v-model.trim="formModal.form.name" placeholder="Germany-DE1"></a-input>
+                        </a-form-item>
+                    </a-col>
+                    <a-col :md="12" :sm="24" :xs="24">
+                        <a-form-item label='{{ i18n "pages.nodes.address" }}' :required="true">
+                            <a-input v-model.trim="formModal.form.address" placeholder="de1.example.com or 203.0.113.10"></a-input>
+                        </a-form-item>
+                    </a-col>
+                </a-row>
+
+                <a-row :gutter="16">
+                    <a-col :md="10" :sm="12" :xs="24">
+                        <a-form-item label='{{ i18n "pages.nodes.port" }}'>
+                            <a-input-number v-model.number="formModal.form.port" :min="1" :max="65535" style="width: 100%;"></a-input-number>
+                        </a-form-item>
+                    </a-col>
+                    <a-col :md="14" :sm="12" :xs="24">
+                        <a-form-item>
+                            <template slot="label">
+                                <span>{{ i18n "pages.nodes.coefficient" }}</span>
+                                <a-tooltip title='{{ i18n "pages.nodes.coefficientDesc" }}'>
+                                    <a-icon type="question-circle" style="margin-left: 4px; color: var(--ui-text-muted);"></a-icon>
+                                </a-tooltip>
+                                <span class="node-coeff-presets">
+                                    <a-tag v-for="c in [0.5, 1, 1.5, 2]" :key="c"
+                                           class="node-coeff-chip"
+                                           :color="Number(formModal.form.usageCoefficient) === c ? 'blue' : null"
+                                           @click="formModal.form.usageCoefficient = c">x[[ c ]]</a-tag>
+                                </span>
+                            </template>
+                            <a-input-number v-model.number="formModal.form.usageCoefficient" :min="0.01" :step="0.1" :precision="2" style="width: 100%;"></a-input-number>
+                        </a-form-item>
+                    </a-col>
+                </a-row>
+            </div>
+
+            <div class="node-modal-section">
+                <div class="node-switch-card">
+                    <div style="flex: 1; min-width: 0;">
+                        <div class="node-switch-title">{{ i18n "pages.nodes.usePanelTemplate" }}</div>
+                        <div class="node-switch-desc">{{ i18n "pages.nodes.usePanelTemplateDesc" }}</div>
+                    </div>
+                    <a-switch v-model="formModal.form.usePanelTemplate"></a-switch>
+                </div>
+
+                <div v-if="!formModal.form.usePanelTemplate" style="margin-bottom: 10px;">
+                    <div class="node-tpl-bar">
+                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                            <strong style="font-size: 13px; color: var(--ui-text);">{{ i18n "pages.nodes.customTemplate" }}</strong>
+                            <a-tag v-if="formModal.form.xrayConfigTemplate"
+                                   :color="isTemplateJsonValid ? 'green' : 'red'"
+                                   style="margin: 0;">
+                                [[ isTemplateJsonValid ? 'Valid JSON' : 'Invalid JSON' ]]
+                            </a-tag>
+                        </div>
+                        <div class="node-tpl-actions">
+                            <a-button size="small" icon="code" @click="formatTemplateJson" v-if="formModal.form.xrayConfigTemplate">Format</a-button>
+                            <a-button size="small" icon="download" @click="loadDefaultTemplate">{{ i18n "pages.nodes.loadDefaultTemplate" }}</a-button>
+                            <a-button size="small" icon="close" @click="formModal.form.xrayConfigTemplate = ''" v-if="formModal.form.xrayConfigTemplate">{{ i18n "reset" }}</a-button>
+                        </div>
+                    </div>
+                    <a-textarea v-model="formModal.form.xrayConfigTemplate"
+                                class="node-json-area"
+                                :rows="8"
+                                placeholder='{ "log": ..., "routing": ..., "outbounds": ... }'></a-textarea>
+                </div>
+            </div>
+        </a-form>
+    </a-modal>
+
+    <!-- Install Script & TLS Credentials Modal -->
+    <a-modal :class="themeSwitcher.currentTheme"
+             v-model="installModal.visible"
+             :title="installModalTitle"
+             :footer="null"
+             wrap-class-name="panel-modal panel-modal-lg">
+        <a-spin :spinning="installModal.loading">
+            <a-alert type="info" show-icon message='{{ i18n "pages.nodes.installHint" }}' style="margin-bottom: 12px;"></a-alert>
+            <a-tabs :active-key="installModal.tab" @change="k => installModal.tab = k" :animated="false">
+                <a-tab-pane key="script" tab='{{ i18n "pages.nodes.oneClickScript" }}'>
+                    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                            <a-button type="primary" size="small" icon="copy" @click="copyText(installModal.data.installScript)">{{ i18n "copy" }}</a-button>
+                            <a-button size="small" icon="download" @click="downloadInstallScript">{{ i18n "download" }}</a-button>
+                            <a-button size="small" icon="safety-certificate" @click="installModal.node && regenerateCert(installModal.node, true)">{{ i18n "pages.nodes.regenerateCert" }}</a-button>
+                        </div>
+                        <a-button v-if="installModal.node" size="small" icon="api" :loading="busyNodeId === installModal.node.id && busyAction === 'test'" @click="testNode(installModal.node)">
+                            {{ i18n "pages.nodes.testConnection" }}
+                        </a-button>
+                    </div>
+                    <pre class="node-code-box">[[ installModal.data.installScript || '' ]]</pre>
+                </a-tab-pane>
+                <a-tab-pane key="manual" tab='{{ i18n "pages.nodes.manualSetup" }}'>
+                    <div style="margin-bottom: 12px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <strong>Agent CLI Command</strong>
+                            <a-button size="small" icon="copy" @click="copyText(installModal.data.cliCommand)">{{ i18n "copy" }}</a-button>
+                        </div>
+                        <pre class="node-code-box" style="max-height: 100px;">[[ installModal.data.cliCommand || '' ]]</pre>
+                    </div>
+                    <div style="margin-bottom: 12px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <strong>Node Token</strong>
+                            <a-button size="small" icon="copy" @click="copyText(installModal.data.token)">{{ i18n "copy" }}</a-button>
+                        </div>
+                        <pre class="node-code-box" style="max-height: 60px;">[[ installModal.data.token || '' ]]</pre>
+                    </div>
+                    <div>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <strong>Pinned TLS Certificate (/etc/x-ui/node/node.crt)</strong>
+                            <a-button size="small" icon="copy" @click="copyText(installModal.data.certificate)">{{ i18n "copy" }}</a-button>
+                        </div>
+                        <pre class="node-code-box" style="max-height: 180px;">[[ installModal.data.certificate || '' ]]</pre>
+                    </div>
+                </a-tab-pane>
+            </a-tabs>
+        </a-spin>
+    </a-modal>
+
+    <!-- Remote Node Logs Modal -->
+    <a-modal :class="themeSwitcher.currentTheme"
+             v-model="logsModal.visible"
+             :title="logsModalTitle"
+             :footer="null"
+             wrap-class-name="panel-modal panel-modal-detail">
+        <a-spin :spinning="logsModal.loading">
+            <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px;">
+                    <a-input allow-clear size="small" v-model="logsModal.filter" placeholder='{{ i18n "search" }}' style="max-width: 240px;"></a-input>
+                    <a-tag style="margin: 0;">[[ filteredLogs.length ]]</a-tag>
+                    <span v-if="logsModal.xrayResult" style="font-size: 12px; color: var(--ui-text-muted);">[[ logsModal.xrayResult ]]</span>
+                </div>
+                <div style="display: flex; gap: 6px;">
+                    <a-button size="small" icon="copy" @click="copyText(filteredLogs.join('\n'))">{{ i18n "copy" }}</a-button>
+                    <a-button size="small" icon="reload" @click="logsModal.node && openLogsModal(logsModal.node)">{{ i18n "pages.inbounds.refresh" }}</a-button>
+                </div>
+            </div>
+            <pre class="node-code-box" style="max-height: 460px;">[[ filteredLogs.join('\n') || '(no logs)' ]]</pre>
+        </a-spin>
+    </a-modal>
+</a-layout>
+
+{{ template "js" . }}
+{{ template "component/themeSwitcher" . }}
+<script>
+    const columns = [{
+        key: 'enable',
+        title: '{{ i18n "pages.inbounds.enable" }}',
+        align: 'center',
+        width: 72,
+        scopedSlots: { customRender: 'enable' },
+    }, {
+        key: 'status',
+        title: '{{ i18n "status" }}',
+        align: 'center',
+        width: 145,
+        scopedSlots: { customRender: 'status' },
+    }, {
+        key: 'name',
+        title: '{{ i18n "pages.nodes.node" }}',
+        align: 'left',
+        width: 230,
+        scopedSlots: { customRender: 'name' },
+    }, {
+        key: 'resources',
+        title: '{{ i18n "pages.nodes.resources" }}',
+        align: 'left',
+        width: 220,
+        scopedSlots: { customRender: 'resources' },
+    }, {
+        key: 'usage',
+        title: '{{ i18n "pages.inbounds.traffic" }}',
+        align: 'left',
+        width: 190,
+        scopedSlots: { customRender: 'usage' },
+    }, {
+        key: 'action',
+        title: '{{ i18n "pages.inbounds.operate" }}',
+        align: 'center',
+        width: 165,
+        scopedSlots: { customRender: 'action' },
+    }];
+
+    const mobileColumns = [{
+        key: 'name',
+        title: '{{ i18n "pages.nodes.node" }}',
+        align: 'left',
+        scopedSlots: { customRender: 'name' },
+    }, {
+        key: 'status',
+        title: '{{ i18n "status" }}',
+        align: 'center',
+        width: 110,
+        scopedSlots: { customRender: 'status' },
+    }, {
+        key: 'action',
+        title: '{{ i18n "pages.inbounds.operate" }}',
+        align: 'center',
+        width: 130,
+        scopedSlots: { customRender: 'action' },
+    }];
+
+    const app = new Vue({
+        delimiters: ["[[", "]]"],
+        el: '#app',
+        data: {
+            siderDrawer,
+            themeSwitcher,
+            columns,
+            mobileColumns,
+            spinning: false,
+            refreshing: false,
+            syncingAll: false,
+            busyNodeId: 0,
+            busyAction: '',
+            nodes: [],
+            searchKey: '',
+            statusFilter: 'all',
+            isMobile: window.innerWidth <= 768,
+            isAutoRefresh: localStorage.getItem('nodesAutoRefresh') !== 'false',
+            refreshInterval: Number(localStorage.getItem('nodesRefreshInterval')) || 5000,
+            _refreshTimer: null,
+            _onResize: null,
+            i18nText: {
+                addNode: '{{ i18n "pages.nodes.addNode" }}',
+                editNode: '{{ i18n "pages.nodes.editNode" }}',
+                installTitle: '{{ i18n "pages.nodes.installTitle" }}',
+                logs: '{{ i18n "pages.nodes.logs" }}',
+                statusConnected: '{{ i18n "pages.nodes.statusConnected" }}',
+                statusXrayStopped: '{{ i18n "pages.nodes.statusXrayStopped" }}',
+                disabled: '{{ i18n "disabled" }}',
+                statusOffline: '{{ i18n "pages.nodes.statusOffline" }}',
+                nameAndAddressRequired: '{{ i18n "pages.nodes.nameAndAddressRequired" }}',
+                syncAllDone: '{{ i18n "pages.nodes.syncAllDone" }}',
+                regenerateCert: '{{ i18n "pages.nodes.regenerateCert" }}',
+                regenerateCertConfirm: '{{ i18n "pages.nodes.regenerateCertConfirm" }}',
+                resetTraffic: '{{ i18n "pages.inbounds.resetTraffic" }}',
+                deleteNode: '{{ i18n "pages.nodes.deleteNode" }}',
+                forceDeleteTitle: '{{ i18n "pages.nodes.forceDeleteTitle" }}',
+                copied: '{{ i18n "copied" }}',
+            },
+            formModal: {
+                visible: false,
+                isEdit: false,
+                saving: false,
+                form: {
+                    id: 0,
+                    name: '',
+                    address: '',
+                    port: 62050,
+                    usageCoefficient: 1,
+                    enable: true,
+                    usePanelTemplate: false,
+                    xrayConfigTemplate: '',
+                },
+            },
+            installModal: {
+                visible: false,
+                loading: false,
+                tab: 'script',
+                node: null,
+                data: {},
+            },
+            logsModal: {
+                visible: false,
+                loading: false,
+                filter: '',
+                node: null,
+                lines: [],
+                xrayResult: '',
+            },
+        },
+        computed: {
+            filteredNodes() {
+                const q = (this.searchKey || '').trim().toLowerCase();
+                return this.nodes.filter(n => {
+                    if (this.statusFilter !== 'all') {
+                        if (this.statusFilter === 'disabled') {
+                            if (n.enable && n.status !== 'disabled') return false;
+                        } else if (this.statusFilter === 'connected') {
+                            if (n.status !== 'connected') return false;
+                        } else if (this.statusFilter === 'offline') {
+                            if (n.status === 'connected' || !n.enable) return false;
+                        }
+                    }
+                    if (!q) return true;
+                    return (n.name || '').toLowerCase().includes(q) ||
+                           (n.address || '').toLowerCase().includes(q);
+                });
+            },
+            stats() {
+                let connected = 0, onlineUsers = 0, up = 0, down = 0;
+                this.nodes.forEach(n => {
+                    if (n.status === 'connected') connected++;
+                    onlineUsers += Number(n.onlineCount || 0);
+                    up += Number(n.up || 0);
+                    down += Number(n.down || 0);
+                });
+                return { connected, onlineUsers, up, down };
+            },
+            isTemplateJsonValid() {
+                const raw = (this.formModal.form.xrayConfigTemplate || '').trim();
+                if (!raw) return true;
+                try {
+                    const parsed = JSON.parse(raw);
+                    return parsed !== null && typeof parsed === 'object';
+                } catch (e) {
+                    return false;
+                }
+            },
+            filteredLogs() {
+                const lines = Array.isArray(this.logsModal.lines) ? this.logsModal.lines : [];
+                const q = (this.logsModal.filter || '').trim().toLowerCase();
+                if (!q) return lines;
+                return lines.filter(line => String(line).toLowerCase().includes(q));
+            },
+            formModalTitle() {
+                return this.formModal.isEdit ? this.i18nText.editNode : this.i18nText.addNode;
+            },
+            installModalTitle() {
+                const name = this.installModal.node ? (' - ' + this.installModal.node.name) : '';
+                return this.i18nText.installTitle + name;
+            },
+            logsModalTitle() {
+                const name = this.logsModal.node ? (' - ' + this.logsModal.node.name) : '';
+                return this.i18nText.logs + name;
+            },
+        },
+        methods: {
+            sizeFormat(v) {
+                return typeof sizeFormat === 'function' ? sizeFormat(v || 0) : (v || 0);
+            },
+            formatSecond(v) {
+                return typeof formatSecond === 'function' ? formatSecond(v || 0) : (v + 's');
+            },
+            memPercent(record) {
+                if (!record || !record.memTotal) return 0;
+                return Math.min(100, Math.max(0, Math.round((record.memUsed / record.memTotal) * 100)));
+            },
+            formatLastSeen(ts) {
+                if (!ts || ts <= 0) return '';
+                const sec = Math.max(0, Math.floor(Date.now() / 1000) - Number(ts));
+                if (sec < 10) return 'now';
+                if (sec < 60) return sec + 's';
+                if (sec < 3600) return Math.floor(sec / 60) + 'm';
+                if (sec < 86400) return Math.floor(sec / 3600) + 'h';
+                return Math.floor(sec / 86400) + 'd';
+            },
+            statusColor(status) {
+                switch (status) {
+                    case 'connected': return 'green';
+                    case 'xray_stopped': return 'orange';
+                    case 'disabled': return null;
+                    default: return 'red';
+                }
+            },
+            statusLabel(status) {
+                switch (status) {
+                    case 'connected': return this.i18nText.statusConnected;
+                    case 'xray_stopped': return this.i18nText.statusXrayStopped;
+                    case 'disabled': return this.i18nText.disabled;
+                    default: return this.i18nText.statusOffline;
+                }
+            },
+            async fetchNodes(showSpinner = false) {
+                if (showSpinner) this.spinning = true;
+                this.refreshing = true;
+                try {
+                    const msg = await HttpUtil.get('/panel/api/nodes/list', null, { silenceMsg: true });
+                    if (msg.success) {
+                        this.nodes = Array.isArray(msg.obj) ? msg.obj : [];
+                    }
+                } finally {
+                    this.refreshing = false;
+                    this.spinning = false;
+                }
+            },
+            setupRefreshTimer() {
+                if (this._refreshTimer) {
+                    clearInterval(this._refreshTimer);
+                    this._refreshTimer = null;
+                }
+                if (this.isAutoRefresh) {
+                    this._refreshTimer = setInterval(() => {
+                        if (!this.formModal.visible) {
+                            this.fetchNodes(false);
+                        }
+                    }, this.refreshInterval);
+                }
+            },
+            toggleAutoRefresh() {
+                this.isAutoRefresh = !this.isAutoRefresh;
+                localStorage.setItem('nodesAutoRefresh', String(this.isAutoRefresh));
+                this.setupRefreshTimer();
+            },
+            setRefreshInterval(ms) {
+                this.refreshInterval = ms;
+                localStorage.setItem('nodesRefreshInterval', String(ms));
+                this.setupRefreshTimer();
+            },
+            openAddModal() {
+                this.formModal.isEdit = false;
+                this.formModal.form = {
+                    id: 0,
+                    name: '',
+                    address: '',
+                    port: 62050,
+                    usageCoefficient: 1,
+                    enable: true,
+                    usePanelTemplate: false,
+                    xrayConfigTemplate: '',
+                };
+                this.formModal.visible = true;
+            },
+            openEditModal(node) {
+                this.formModal.isEdit = true;
+                this.formModal.form = {
+                    id: node.id,
+                    name: node.name || '',
+                    address: node.address || '',
+                    port: node.port || 62050,
+                    usageCoefficient: node.usageCoefficient || 1,
+                    enable: !!node.enable,
+                    usePanelTemplate: !!node.usePanelTemplate,
+                    xrayConfigTemplate: node.xrayConfigTemplate || '',
+                };
+                this.formModal.visible = true;
+            },
+            async loadDefaultTemplate() {
+                const msg = await HttpUtil.get('/panel/api/nodes/defaultTemplate', null, { silenceMsg: true });
+                if (msg.success && typeof msg.obj === 'string') {
+                    this.formModal.form.xrayConfigTemplate = msg.obj;
+                }
+            },
+            formatTemplateJson() {
+                const raw = (this.formModal.form.xrayConfigTemplate || '').trim();
+                if (!raw) return;
+                try {
+                    this.formModal.form.xrayConfigTemplate = JSON.stringify(JSON.parse(raw), null, 2);
+                } catch (e) {
+                    this.$message.error('Invalid JSON: ' + e.message);
+                }
+            },
+            async saveNode() {
+                const f = this.formModal.form;
+                if (!f.name || !f.address) {
+                    this.$message.error(this.i18nText.nameAndAddressRequired);
+                    return;
+                }
+                if (!f.usePanelTemplate && f.xrayConfigTemplate && !this.isTemplateJsonValid) {
+                    this.$message.error('Invalid Xray Config Template JSON');
+                    return;
+                }
+                const payload = {
+                    id: Number(f.id) || 0,
+                    name: String(f.name).trim(),
+                    address: String(f.address).trim(),
+                    port: Number(f.port) > 0 ? Number(f.port) : 62050,
+                    usageCoefficient: Number(f.usageCoefficient) > 0 ? Number(f.usageCoefficient) : 1,
+                    enable: !!f.enable,
+                    usePanelTemplate: !!f.usePanelTemplate,
+                    xrayConfigTemplate: f.xrayConfigTemplate || '',
+                };
+                this.formModal.saving = true;
+                try {
+                    const url = this.formModal.isEdit ? `/panel/api/nodes/update/${payload.id}` : '/panel/api/nodes/add';
+                    const msg = await HttpUtil.postJson(url, payload);
+                    if (msg.success) {
+                        this.formModal.visible = false;
+                        await this.fetchNodes();
+                        if (!this.formModal.isEdit && msg.obj && msg.obj.id) {
+                            this.openInstallModal(msg.obj);
+                        }
+                    }
+                } finally {
+                    this.formModal.saving = false;
+                }
+            },
+            async toggleEnable(node, enable) {
+                const payload = Object.assign({}, node, { enable: !!enable });
+                const msg = await HttpUtil.postJson(`/panel/api/nodes/update/${node.id}`, payload);
+                if (msg.success) {
+                    await this.fetchNodes();
+                }
+            },
+            async testNode(node) {
+                this.busyNodeId = node.id;
+                this.busyAction = 'test';
+                try {
+                    const msg = await HttpUtil.post(`/panel/api/nodes/${node.id}/test`);
+                    if (msg.success && msg.obj) {
+                        const ping = msg.obj.pingMs || 0;
+                        const xrayUp = msg.obj.health && msg.obj.health.xrayRunning;
+                        this.$message.success(`Connected (${ping}ms) - Xray: ${xrayUp ? 'Running' : 'Stopped'}`);
+                        await this.fetchNodes();
+                    }
+                } finally {
+                    this.busyNodeId = 0;
+                    this.busyAction = '';
+                }
+            },
+            async syncNode(node, force = false) {
+                this.busyNodeId = node.id;
+                this.busyAction = 'sync';
+                try {
+                    const url = `/panel/api/nodes/${node.id}/sync` + (force ? '?force=true' : '');
+                    const msg = await HttpUtil.post(url);
+                    if (msg.success) {
+                        await this.fetchNodes();
+                    }
+                } finally {
+                    this.busyNodeId = 0;
+                    this.busyAction = '';
+                }
+            },
+            async syncAllNodes() {
+                this.syncingAll = true;
+                try {
+                    for (const n of this.nodes) {
+                        if (n.enable) {
+                            await HttpUtil.post(`/panel/api/nodes/${n.id}/sync`, null, { silenceMsg: true });
+                        }
+                    }
+                    this.$message.success(this.i18nText.syncAllDone);
+                    await this.fetchNodes();
+                } finally {
+                    this.syncingAll = false;
+                }
+            },
+            async stopNode(node) {
+                const msg = await HttpUtil.post(`/panel/api/nodes/${node.id}/stop`);
+                if (msg.success) {
+                    await this.fetchNodes();
+                }
+            },
+            async openInstallModal(node) {
+                this.installModal.node = node;
+                this.installModal.tab = 'script';
+                this.installModal.data = {};
+                this.installModal.visible = true;
+                this.installModal.loading = true;
+                try {
+                    const msg = await HttpUtil.get(`/panel/api/nodes/${node.id}/install`, null, { silenceMsg: true });
+                    if (msg.success && msg.obj) {
+                        this.installModal.data = msg.obj;
+                    }
+                } finally {
+                    this.installModal.loading = false;
+                }
+            },
+            async openLogsModal(node) {
+                this.logsModal.node = node;
+                this.logsModal.filter = '';
+                this.logsModal.lines = [];
+                this.logsModal.xrayResult = '';
+                this.logsModal.visible = true;
+                this.logsModal.loading = true;
+                try {
+                    const msg = await HttpUtil.get(`/panel/api/nodes/${node.id}/logs`, null, { silenceMsg: false });
+                    if (msg.success && msg.obj) {
+                        this.logsModal.lines = msg.obj.lines || [];
+                        this.logsModal.xrayResult = msg.obj.xrayResult || '';
+                    }
+                } finally {
+                    this.logsModal.loading = false;
+                }
+            },
+            regenerateCert(node, reopenInstall = false) {
+                this.$confirm({
+                    title: this.i18nText.regenerateCert,
+                    content: this.i18nText.regenerateCertConfirm,
+                    class: themeSwitcher.currentTheme,
+                    onOk: async () => {
+                        const msg = await HttpUtil.post(`/panel/api/nodes/${node.id}/regenerateCert`);
+                        if (msg.success) {
+                            await this.fetchNodes();
+                            if (reopenInstall || this.installModal.visible) {
+                                this.openInstallModal(msg.obj || node);
+                            }
+                        }
+                    },
+                });
+            },
+            resetTraffic(node) {
+                this.$confirm({
+                    title: this.i18nText.resetTraffic,
+                    content: node.name,
+                    class: themeSwitcher.currentTheme,
+                    onOk: async () => {
+                        const msg = await HttpUtil.post(`/panel/api/nodes/${node.id}/resetTraffic`);
+                        if (msg.success) {
+                            await this.fetchNodes();
+                        }
+                    },
+                });
+            },
+            deleteNode(node) {
+                this.$confirm({
+                    title: this.i18nText.deleteNode,
+                    content: node.name + ' (' + node.address + ')',
+                    class: themeSwitcher.currentTheme,
+                    okType: 'danger',
+                    onOk: async () => {
+                        const msg = await HttpUtil.post(`/panel/api/nodes/del/${node.id}`, null, { silenceMsg: true });
+                        if (msg.success) {
+                            this.$message.success(msg.msg || 'Deleted');
+                            await this.fetchNodes();
+                        } else if ((msg.msg || '').includes('force')) {
+                            this.$confirm({
+                                title: this.i18nText.forceDeleteTitle,
+                                content: msg.msg,
+                                class: themeSwitcher.currentTheme,
+                                okType: 'danger',
+                                onOk: async () => {
+                                    const fmsg = await HttpUtil.post(`/panel/api/nodes/del/${node.id}?force=true`);
+                                    if (fmsg.success) {
+                                        await this.fetchNodes();
+                                    }
+                                },
+                            });
+                        } else {
+                            this.$message.error(msg.msg || 'Delete failed');
+                        }
+                    },
+                });
+            },
+            handleMenuAction(action, node) {
+                switch (action.key) {
+                    case 'edit': this.openEditModal(node); break;
+                    case 'logs': this.openLogsModal(node); break;
+                    case 'forceSync': this.syncNode(node, true); break;
+                    case 'stop': this.stopNode(node); break;
+                    case 'regen': this.regenerateCert(node, false); break;
+                    case 'resetTraffic': this.resetTraffic(node); break;
+                    case 'delete': this.deleteNode(node); break;
+                }
+            },
+            async copyText(text) {
+                if (!text) return;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(text);
+                    } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = text;
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        document.body.removeChild(ta);
+                    }
+                    this.$message.success(this.i18nText.copied);
+                } catch (e) {
+                    this.$message.error('Copy failed');
+                }
+            },
+            downloadInstallScript() {
+                if (!this.installModal.data.installScript) return;
+                const name = ((this.installModal.node && this.installModal.node.name) || 'node').replace(/[^a-zA-Z0-9._-]/g, '_');
+                if (typeof FileManager !== 'undefined' && typeof FileManager.downloadTextFile === 'function') {
+                    FileManager.downloadTextFile(this.installModal.data.installScript, `install-${name}.sh`);
+                } else {
+                    const blob = new Blob([this.installModal.data.installScript], { type: 'text/x-sh' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `install-${name}.sh`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                }
+            },
+        },
+        mounted() {
+            this._onResize = () => {
+                this.isMobile = window.innerWidth <= 768;
+            };
+            window.addEventListener('resize', this._onResize);
+            this.fetchNodes(true);
+            this.setupRefreshTimer();
+        },
+        beforeDestroy() {
+            if (this._refreshTimer) clearInterval(this._refreshTimer);
+            if (this._onResize) window.removeEventListener('resize', this._onResize);
+        },
+    });
+</script>
+</body>
+</html>

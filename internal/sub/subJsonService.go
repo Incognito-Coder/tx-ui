@@ -97,6 +97,8 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 	var clientTraffics []xray.ClientTraffic
 	var configArray []json_util.RawMessage
 
+	nodeHosts := s.SubService.getNodeHostMap()
+
 	// Prepare Inbounds
 	for _, inbound := range inbounds {
 		clients, err := s.SubService.getClients(inbound)
@@ -115,10 +117,11 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 			}
 		}
 
+		effectiveHost := s.SubService.resolveInboundAddress(inbound, host, nodeHosts)
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
 				clientTraffics = append(clientTraffics, s.SubService.getClientTraffics(inbound.ClientStats, client.Email))
-				newConfigs := s.getConfig(inbound, client, host)
+				newConfigs := s.getConfig(inbound, client, effectiveHost)
 				configArray = append(configArray, newConfigs...)
 			}
 		}
@@ -144,8 +147,15 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 }
 
 func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, host string) []json_util.RawMessage {
+	localJson := *s
+	if s.SubService != nil {
+		localSub := *s.SubService
+		localSub.address = host
+		localJson.SubService = &localSub
+	}
+
 	var newJsonArray []json_util.RawMessage
-	stream := s.streamData(inbound.StreamSettings)
+	stream := localJson.streamData(inbound.StreamSettings)
 
 	externalProxies, ok := stream["externalProxy"].([]interface{})
 	if !ok || len(externalProxies) == 0 {
@@ -169,6 +179,8 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 		inboundCopy := *inbound
 		if dest, ok := extPrxy["dest"].(string); ok && strings.TrimSpace(dest) != "" {
 			inboundCopy.Listen = strings.TrimSpace(dest)
+		} else if inboundCopy.Listen == "" || inboundCopy.Listen == "0.0.0.0" || inboundCopy.Listen == "::" {
+			inboundCopy.Listen = host
 		}
 		if port, ok := extPrxy["port"].(float64); ok && port > 0 {
 			inboundCopy.Port = int(port)
@@ -194,7 +206,7 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 		case "tls":
 			newStream["security"] = "tls"
 			if epTls, ok := extPrxy["tlsSettings"].(map[string]interface{}); ok && epTls != nil {
-				newStream["tlsSettings"] = s.tlsData(epTls)
+				newStream["tlsSettings"] = localJson.tlsData(epTls)
 			} else if _, ok := newStream["tlsSettings"]; !ok {
 				newStream["tlsSettings"] = map[string]interface{}{}
 			}
@@ -210,7 +222,7 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 
 		switch inboundCopy.Protocol {
 		case "vmess":
-			newOutbounds = append(newOutbounds, s.genVnext(&inboundCopy, streamSettings, client, ""))
+			newOutbounds = append(newOutbounds, localJson.genVnext(&inboundCopy, streamSettings, client, ""))
 		case "vless":
 			var vlessSettings model.VLESSSettings
 			_ = json.Unmarshal([]byte(inboundCopy.Settings), &vlessSettings)
@@ -221,27 +233,27 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 			}
 
 			newOutbounds = append(newOutbounds,
-				s.genVnext(&inboundCopy, streamSettings, client, enc))
+				localJson.genVnext(&inboundCopy, streamSettings, client, enc))
 		case "trojan", "shadowsocks":
-			newOutbounds = append(newOutbounds, s.genServer(&inboundCopy, streamSettings, client))
+			newOutbounds = append(newOutbounds, localJson.genServer(&inboundCopy, streamSettings, client))
 		case "hysteria":
-			newOutbounds = append(newOutbounds, s.genHy(&inboundCopy, newStream, client))
+			newOutbounds = append(newOutbounds, localJson.genHy(&inboundCopy, newStream, client))
 		case "wireguard":
-			newOutbounds = append(newOutbounds, s.genWireguard(&inboundCopy, client))
+			newOutbounds = append(newOutbounds, localJson.genWireguard(&inboundCopy, client))
 		case "masque":
-			newOutbounds = append(newOutbounds, s.genMasque(&inboundCopy, newStream, client))
+			newOutbounds = append(newOutbounds, localJson.genMasque(&inboundCopy, newStream, client))
 		case "amneziawg", "mtproto":
 			continue
 		}
 
-		newOutbounds = append(newOutbounds, s.defaultOutbounds...)
+		newOutbounds = append(newOutbounds, localJson.defaultOutbounds...)
 		newConfigJson := make(map[string]interface{})
-		for key, value := range s.configJson {
+		for key, value := range localJson.configJson {
 			newConfigJson[key] = value
 		}
 		newConfigJson["outbounds"] = newOutbounds
 		remark, _ := extPrxy["remark"].(string)
-		newConfigJson["remarks"] = s.SubService.genRemark(inbound, client.Email, remark)
+		newConfigJson["remarks"] = localJson.SubService.genRemark(inbound, client.Email, remark)
 
 		newConfig, _ := json.MarshalIndent(newConfigJson, "", "  ")
 		newJsonArray = append(newJsonArray, newConfig)

@@ -11,6 +11,23 @@
         <a-input v-model.trim="dbInbound.remark"></a-input>
     </a-form-item>
 
+    <a-form-item label='{{ i18n "pages.nodes.node" }}' v-if="nodes.length > 0 || dbInbound.nodeId > 0">
+        <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="dbInbound.nodeId"
+                  @change="onNodeChange">
+            <a-select-option :value="0">
+                {{ i18n "pages.nodes.localNode" }}
+            </a-select-option>
+            <a-select-option :key="n.id" :value="n.id" v-for="n in nodes" :disabled="!n.enable && dbInbound.nodeId !== n.id">
+                [[ n.name ]] ([[ n.address ]])
+                <template v-if="!n.enable"> [{{ i18n "disabled" }}]</template>
+            </a-select-option>
+        </a-select>
+    </a-form-item>
+
+    <a-alert v-if="dbInbound.nodeId > 0 && (inbound.protocol === Protocols.MTPROTO || inbound.protocol === Protocols.AMNEZIAWG)"
+             message='{{ i18n "pages.nodes.localOnlyProtocolWarning" }}'
+             type="warning" show-icon style="margin-bottom: 12px;"></a-alert>
+
     <a-form-item label='{{ i18n "protocol" }}'>
         <a-select :disabled="isEdit" :dropdown-class-name="themeSwitcher.currentTheme" v-model="inbound.protocol">
             <a-select-option :key="p" :value="p" v-for="p in Protocols">[[ p ]]</a-select-option>
