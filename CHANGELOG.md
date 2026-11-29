@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 🐛 Bug Fixes & Improvements
 - **Nodes Page Mobile Layout**: Refined the mobile toolbar and table spacing, moved row actions into the overflow menu, removed inline IP and template badges, and aligned status badges.
+- **Remote Node Polling Load**: Reduced health and traffic polling from every 2 seconds to every 10 seconds, and skipped duplicate idle client sweeps while local Xray's per-second traffic job is active to lower CPU use and SQLite write contention.
 - **Remote Node Client Enforcement & Traffic Retention**: Keep disabled, expired, and quota-exhausted clients out of active inbound configs, force remote node syncs when client eligibility changes, and preserve pending traffic totals across Xray restarts.
 - **Sub Template Modal Mobile Layout & CodeMirror Scrolling**:
   - **Mobile Card Button Overlap Resolution**: Eliminated action button overlap on theme catalog cards across mobile screens by switching to standardized `<a-button>` components and responsive flex wrappers (`.sub-theme-card-actions`).

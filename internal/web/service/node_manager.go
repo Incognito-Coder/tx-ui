@@ -537,11 +537,16 @@ func PollAllNodes() {
 	}
 	wg.Wait()
 
-	// Run idle expiry/quota/auto-renew sweep even when local Xray is not running
-	// or remote nodes reported zero new traffic during this interval.
-	LockTrafficPersist()
-	_, needLocalSweep := is.AddTrafficFromSource(nil, nil, false)
-	UnlockTrafficPersist()
+	// When local Xray is running, XrayTrafficJob already performs this sweep every
+	// second. Repeating it here opens another write transaction and scans client
+	// eligibility tables unnecessarily. Keep the idle sweep for installations
+	// where local Xray is stopped but remote nodes still need expiry enforcement.
+	var needLocalSweep bool
+	if !xs.IsXrayRunning() {
+		LockTrafficPersist()
+		_, needLocalSweep = is.AddTrafficFromSource(nil, nil, false)
+		UnlockTrafficPersist()
+	}
 	for _, n := range nodes {
 		if n.Enable && isNodeForceSync(n.Id) {
 			_ = SyncNode(n.Id, false)

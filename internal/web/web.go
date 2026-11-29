@@ -387,9 +387,11 @@ func (s *Server) startTask() {
 		logger.Warning("Failed to schedule Xray traffic job:", err)
 	}
 
-	// Poll remote nodes concurrently (health, auto config sync, and traffic deltas) every 2s
+	// Poll remote nodes concurrently (health, auto config sync, and traffic deltas) every 10s.
+	// Remote counters are cumulative between polls; a slower cadence avoids competing
+	// with the local per-second traffic writer for SQLite's single write lock.
 	nodeMonitorJob := cron.SkipIfStillRunning(cron.DefaultLogger)(job.NewNodeMonitorJob())
-	if _, err := s.cron.AddJob("@every 2s", nodeMonitorJob); err != nil {
+	if _, err := s.cron.AddJob("@every 10s", nodeMonitorJob); err != nil {
 		logger.Warning("Failed to schedule Node monitor job:", err)
 	} else {
 		go job.NewNodeMonitorJob().Run()
