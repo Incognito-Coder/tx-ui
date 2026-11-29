@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **13-Language i18n**: Added translation keys for all new upload actions and tabs across all 13 supported languages.
 
 ### 🐛 Bug Fixes & Improvements
+- **Nodes Page Mobile Layout**: Refined the mobile toolbar and table spacing, moved row actions into the overflow menu, removed inline IP and template badges, and aligned status badges.
 - **Sub Template Modal Mobile Layout & CodeMirror Scrolling**:
   - **Mobile Card Button Overlap Resolution**: Eliminated action button overlap on theme catalog cards across mobile screens by switching to standardized `<a-button>` components and responsive flex wrappers (`.sub-theme-card-actions`).
   - **Smooth CodeMirror Scrolling & Mobile Sizing**: Fixed code editor scrolling and touch trapping on iOS and mobile devices by removing `overflow: hidden !important;` on `.CodeMirror`, enabling `-webkit-overflow-scrolling: touch` and `overscroll-behavior: contain` on `.CodeMirror-scroll`, making editor and preview panes responsive (`100%` width on mobile), and auto-refreshing CodeMirror layout on tab switches.

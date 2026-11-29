@@ -20,6 +20,13 @@
         height: 8px;
         border-radius: 50%;
         margin-right: 6px;
+        vertical-align: middle;
+    }
+
+    .node-status-tag {
+        display: inline-flex;
+        align-items: center;
+        vertical-align: middle;
     }
 
     .node-status-dot.connected {
@@ -55,25 +62,103 @@
         gap: 8px;
     }
 
-    .node-addr-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        margin-top: 3px;
-        padding: 1px 8px;
-        border-radius: 9999px;
-        font-size: 11px;
-        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        background: var(--ui-surface-muted);
-        border: 1px solid var(--ui-border);
-        color: var(--ui-text-muted);
-        cursor: pointer;
-        transition: border-color 0.2s, color 0.2s;
-    }
+    @media (max-width: 768px) {
+        .node-toolbar {
+            display: grid;
+            grid-template-columns: auto auto minmax(0, 1fr) auto;
+            grid-template-rows: auto auto;
+            align-items: center;
+            gap: 8px;
+        }
 
-    .node-addr-pill:hover {
-        border-color: var(--ui-primary);
-        color: var(--ui-primary);
+        .node-toolbar-left,
+        .node-toolbar-right {
+            display: contents;
+        }
+
+        .node-add-button {
+            grid-column: 1;
+            grid-row: 1;
+            justify-self: start;
+        }
+
+        .node-sync-button {
+            grid-column: 2;
+            grid-row: 1;
+            justify-self: start;
+        }
+
+        .node-search-input {
+            grid-column: 3;
+            grid-row: 1;
+            width: 100% !important;
+            min-width: 0;
+        }
+
+        .node-refresh-control {
+            grid-column: 4;
+            grid-row: 1;
+            justify-self: start;
+        }
+
+        .node-status-filter {
+            grid-column: 1 / -1;
+            grid-row: 2;
+            display: inline-flex;
+            width: max-content;
+            min-width: 0;
+            max-width: 100%;
+            box-sizing: border-box;
+            justify-self: start;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            padding-bottom: 2px;
+            scrollbar-width: none;
+            white-space: nowrap;
+        }
+
+        .node-status-filter::-webkit-scrollbar {
+            display: none;
+        }
+
+        .node-mobile-table .ant-table table {
+            width: 100%;
+            table-layout: fixed;
+        }
+
+        .node-mobile-table .ant-table-thead > tr > th,
+        .node-mobile-table .ant-table-tbody > tr > td {
+            padding: 8px 4px !important;
+        }
+
+        .node-mobile-table .ant-table-thead > tr > th:first-child,
+        .node-mobile-table .ant-table-tbody > tr > td:first-child {
+            padding-left: 12px !important;
+        }
+
+        .node-mobile-table .ant-table-tbody > tr > td {
+            vertical-align: middle;
+        }
+
+        .node-mobile-table .ant-table-thead > tr > th {
+            font-size: 11px;
+            line-height: 1.2;
+        }
+
+        .node-mobile-table .node-action-buttons {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            align-items: center;
+            justify-content: center;
+            gap: 2px !important;
+            white-space: nowrap;
+        }
+
+        .node-mobile-table .node-action-buttons .ant-btn {
+            width: 30px;
+            height: 30px;
+            padding: 0;
+        }
     }
 
     .node-res-block {
@@ -290,13 +375,13 @@
                     <a-card hoverable style="margin-top: 12px;">
                         <div slot="title" class="node-toolbar">
                             <div class="node-toolbar-left">
-                                <a-button @click="openAddModal" icon="plus" type="primary">
+                                <a-button class="node-add-button" @click="openAddModal" icon="plus" type="primary">
                                     <template v-if="!isMobile">{{ i18n "pages.nodes.addNode" }}</template>
                                 </a-button>
-                                <a-button @click="syncAllNodes" icon="sync" :loading="syncingAll" v-if="nodes.length > 0">
+                                <a-button class="node-sync-button" @click="syncAllNodes" icon="sync" :loading="syncingAll" v-if="nodes.length > 0">
                                     <template v-if="!isMobile">{{ i18n "pages.nodes.syncAll" }}</template>
                                 </a-button>
-                                <a-radio-group v-if="nodes.length > 0" v-model="statusFilter" button-style="solid" :size="isMobile ? 'small' : 'default'">
+                                <a-radio-group class="node-status-filter" v-if="nodes.length > 0" v-model="statusFilter" button-style="solid" :size="isMobile ? 'small' : 'default'">
                                     <a-radio-button value="all">{{ i18n "all" }} ([[ nodes.length ]])</a-radio-button>
                                     <a-radio-button value="connected">{{ i18n "pages.nodes.statusConnected" }}</a-radio-button>
                                     <a-radio-button value="offline">{{ i18n "pages.nodes.statusOffline" }}</a-radio-button>
@@ -304,10 +389,10 @@
                                 </a-radio-group>
                             </div>
                             <div class="node-toolbar-right">
-                                <a-input allow-clear placeholder='{{ i18n "search" }}' style="width: 210px;" v-model="searchKey" :size="isMobile ? 'small' : 'default'">
+                                <a-input class="node-search-input" allow-clear placeholder='{{ i18n "search" }}' style="width: 210px;" v-model="searchKey" :size="isMobile ? 'small' : 'default'">
                                     <a-icon slot="prefix" type="search" style="color: var(--ui-text-muted);"></a-icon>
                                 </a-input>
-                                <a-dropdown :trigger="['click']" placement="bottomRight">
+                                <a-dropdown class="node-refresh-control" :trigger="['click']" placement="bottomRight">
                                     <a-button :type="isAutoRefresh ? 'primary' : 'default'" :ghost="isAutoRefresh" :size="isMobile ? 'small' : 'default'">
                                         <a-icon :spin="refreshing" type="sync"></a-icon>
                                         <span v-if="isAutoRefresh && !isMobile" style="margin-left: 4px;">[[ refreshInterval / 1000 ]]s</span>
@@ -367,16 +452,17 @@
                         <a-table v-else
                                  :columns="isMobile ? mobileColumns : columns"
                                  :data-source="filteredNodes"
+                                 :class="{ 'node-mobile-table': isMobile }"
                                  :pagination="{ pageSize: 25, hideOnSinglePage: true }"
                                  :row-key="n => n.id"
-                                 :scroll="isMobile ? {} : { x: 980 }">
+                                 :scroll="isMobile ? undefined : { x: 980 }">
                             <template slot="enable" slot-scope="text, record">
                                 <a-switch :checked="record.enable" @change="checked => toggleEnable(record, checked)"></a-switch>
                             </template>
 
                             <template slot="status" slot-scope="text, record">
                                 <a-tooltip :title="record.statusMessage || statusLabel(record.status)">
-                                    <a-tag :color="statusColor(record.status)" style="margin: 0;">
+                                    <a-tag class="node-status-tag" :color="statusColor(record.status)" style="margin: 0;">
                                         <span class="node-status-dot" :class="record.status"></span>
                                         <span>[[ statusLabel(record.status) ]]</span>
                                     </a-tag>
@@ -389,16 +475,7 @@
                             </template>
 
                             <template slot="name" slot-scope="text, record">
-                                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                                    <strong style="font-size: 14px;">[[ record.name ]]</strong>
-                                    <a-tag v-if="record.usePanelTemplate" color="geekblue" style="margin: 0; font-size: 10px; line-height: 16px;">Panel Tpl</a-tag>
-                                </div>
-                                <div>
-                                    <span class="node-addr-pill" @click="copyText(record.address + ':' + record.port)" title="Copy">
-                                        <span>[[ record.address ]]:[[ record.port ]]</span>
-                                        <a-icon type="copy" style="font-size: 10px;"></a-icon>
-                                    </span>
-                                </div>
+                                <strong style="font-size: 14px;">[[ record.name ]]</strong>
                                 <div v-if="record.statusMessage && record.status !== 'connected'" style="font-size: 11px; color: #ef4444; max-width: 260px; white-space: normal; margin-top: 4px;">
                                     [[ record.statusMessage ]]
                                 </div>
@@ -445,19 +522,29 @@
                             </template>
 
                             <template slot="action" slot-scope="text, record">
-                                <div style="display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center;">
-                                    <a-tooltip title='{{ i18n "pages.nodes.installScript" }}'>
+                                <div class="node-action-buttons" style="display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center;">
+                                    <a-tooltip v-if="!isMobile" title='{{ i18n "pages.nodes.installScript" }}'>
                                         <a-button size="small" icon="code" type="primary" ghost @click="openInstallModal(record)"></a-button>
                                     </a-tooltip>
-                                    <a-tooltip title='{{ i18n "pages.nodes.testConnection" }}'>
+                                    <a-tooltip v-if="!isMobile" title='{{ i18n "pages.nodes.testConnection" }}'>
                                         <a-button size="small" icon="api" :loading="busyNodeId === record.id && busyAction === 'test'" @click="testNode(record)"></a-button>
                                     </a-tooltip>
-                                    <a-tooltip title='{{ i18n "pages.nodes.syncNode" }}'>
+                                    <a-tooltip v-if="!isMobile" title='{{ i18n "pages.nodes.syncNode" }}'>
                                         <a-button size="small" icon="sync" :loading="busyNodeId === record.id && busyAction === 'sync'" @click="syncNode(record, false)"></a-button>
                                     </a-tooltip>
                                     <a-dropdown :trigger="['click']">
                                         <a-button size="small" icon="ellipsis"></a-button>
                                         <a-menu slot="overlay" :theme="themeSwitcher.currentTheme" @click="a => handleMenuAction(a, record)">
+                                            <a-menu-item key="installScript" v-if="isMobile">
+                                                <a-icon type="code"></a-icon> {{ i18n "pages.nodes.installScript" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="testConnection" v-if="isMobile">
+                                                <a-icon type="api"></a-icon> {{ i18n "pages.nodes.testConnection" }}
+                                            </a-menu-item>
+                                            <a-menu-item key="syncNode" v-if="isMobile">
+                                                <a-icon type="sync"></a-icon> {{ i18n "pages.nodes.syncNode" }}
+                                            </a-menu-item>
+                                            <a-menu-divider v-if="isMobile"></a-menu-divider>
                                             <a-menu-item key="edit">
                                                 <a-icon type="edit"></a-icon> {{ i18n "edit" }}
                                             </a-menu-item>
@@ -701,18 +788,19 @@
         key: 'name',
         title: '{{ i18n "pages.nodes.node" }}',
         align: 'left',
+        width: '40%',
         scopedSlots: { customRender: 'name' },
     }, {
         key: 'status',
         title: '{{ i18n "status" }}',
         align: 'center',
-        width: 110,
+        width: '29%',
         scopedSlots: { customRender: 'status' },
     }, {
         key: 'action',
         title: '{{ i18n "pages.inbounds.operate" }}',
         align: 'center',
-        width: 130,
+        width: '31%',
         scopedSlots: { customRender: 'action' },
     }];
 
@@ -1142,6 +1230,9 @@
             },
             handleMenuAction(action, node) {
                 switch (action.key) {
+                    case 'installScript': this.openInstallModal(node); break;
+                    case 'testConnection': this.testNode(node); break;
+                    case 'syncNode': this.syncNode(node, false); break;
                     case 'edit': this.openEditModal(node); break;
                     case 'logs': this.openLogsModal(node); break;
                     case 'forceSync': this.syncNode(node, true); break;
