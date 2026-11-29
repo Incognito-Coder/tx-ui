@@ -98,13 +98,29 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 	var configArray []json_util.RawMessage
 
 	nodeHosts := s.SubService.getNodeHostMap()
-
-	// Prepare Inbounds
-	for _, inbound := range inbounds {
+	clientsByInbound := make([][]model.Client, len(inbounds))
+	for i, inbound := range inbounds {
 		clients, err := s.SubService.getClients(inbound)
 		if err != nil {
 			logger.Error("SubJsonService - GetClients: Unable to get clients from inbound")
 		}
+		clientsByInbound[i] = clients
+	}
+	clientTrafficByInboundEmail := s.SubService.loadSubscriptionClientTraffics(inbounds, clientsByInbound, subId)
+	for inboundIndex, inbound := range inbounds {
+		inbound.ClientStats = inbound.ClientStats[:0]
+		for _, client := range clientsByInbound[inboundIndex] {
+			if client.Enable && client.SubID == subId {
+				if traffic, ok := clientTrafficByInboundEmail[inboundClientTrafficKey{inboundID: inbound.Id, email: client.Email}]; ok {
+					inbound.ClientStats = append(inbound.ClientStats, traffic)
+				}
+			}
+		}
+	}
+
+	// Prepare Inbounds
+	for inboundIndex, inbound := range inbounds {
+		clients := clientsByInbound[inboundIndex]
 		if len(clients) == 0 {
 			continue
 		}
@@ -120,7 +136,7 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 		effectiveHost := s.SubService.resolveInboundAddress(inbound, host, nodeHosts)
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
-				clientTraffics = append(clientTraffics, s.SubService.getClientTraffics(inbound.ClientStats, client.Email))
+				clientTraffics = append(clientTraffics, s.SubService.getClientTraffics(clientTrafficByInboundEmail, inbound.Id, client.Email))
 				newConfigs := s.getConfig(inbound, client, effectiveHost)
 				configArray = append(configArray, newConfigs...)
 			}

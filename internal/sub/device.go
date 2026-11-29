@@ -108,9 +108,11 @@ var samsungModelMap = map[string]string{
 
 // Compiled regexes for User-Agent parsing.
 var (
-	reAndroid = regexp.MustCompile(`(?i)(?:Linux; )?(?:U; )?Android\s+([\d\.]+)(?:;\s*([a-z]{2}-[a-z]{2}))?;\s*([^;\)]+?)(?:\s+Build/[^\)]+)?\)`)
-	reAppleID = regexp.MustCompile(`(iPhone\d+,\d+|iPad\d+,\d+|iPod\d+,\d+)`)
-	reIOSVer  = regexp.MustCompile(`(?i)(?:iPhone OS|iOS|iPadOS)[\s_/]+([\d_\.]+)`)
+	reAndroid       = regexp.MustCompile(`(?i)(?:Linux; )?(?:U; )?Android\s+([\d\.]+)(?:;\s*([a-z]{2}-[a-z]{2}))?;\s*([^;\)]+?)(?:\s+Build/[^\)]+)?\)`)
+	reAppleID       = regexp.MustCompile(`(iPhone\d+,\d+|iPad\d+,\d+|iPod\d+,\d+)`)
+	reIOSVer        = regexp.MustCompile(`(?i)(?:iPhone OS|iOS|iPadOS)[\s_/]+([\d_\.]+)`)
+	reGenericApp    = regexp.MustCompile(`^([a-zA-Z0-9_\-\.]+)/([0-9\.\-]+)`)
+	reDarwinVersion = regexp.MustCompile(`Darwin/(\d+)\.`)
 
 	// Common VPN client regexes.
 	reClients = []*regexp.Regexp{
@@ -235,8 +237,7 @@ func parseUserAgent(info *DeviceInfo) {
 
 	// Generic app fallback if not in known list (e.g. CustomApp/1.0.0)
 	if info.ClientApp == "" {
-		reGeneric := regexp.MustCompile(`^([a-zA-Z0-9_\-\.]+)/([0-9\.\-]+)`)
-		if m := reGeneric.FindStringSubmatch(ua); len(m) >= 3 {
+		if m := reGenericApp.FindStringSubmatch(ua); len(m) >= 3 {
 			lower := strings.ToLower(m[1])
 			if lower != "mozilla" && lower != "cfnetwork" && lower != "darwin" && lower != "applewebkit" && lower != "gecko" && lower != "chrome" && lower != "safari" {
 				info.ClientApp = m[1] + " " + m[2]
@@ -338,9 +339,8 @@ func parseUserAgent(info *DeviceInfo) {
 		}
 	} else if strings.Contains(ua, "Darwin") || strings.Contains(ua, "CFNetwork") {
 		// iOS or Apple Darwin client
-		reDarwin := regexp.MustCompile(`Darwin/(\d+)\.`)
 		darwinMajor := ""
-		if dm := reDarwin.FindStringSubmatch(ua); len(dm) > 1 {
+		if dm := reDarwinVersion.FindStringSubmatch(ua); len(dm) > 1 {
 			darwinMajor = dm[1]
 		}
 		if info.OS == "" {
@@ -553,6 +553,8 @@ func RecordClientDevice(c *gin.Context, subId string) {
 	}
 
 	now := time.Now().UnixMilli()
+	// Subscription clients refresh frequently; 30-second timestamp precision avoids a write per refresh.
+	const writeIntervalMs = int64(30_000)
 
 	// 1. Find NodeClient by SubID
 	var nc model.NodeClient
@@ -562,26 +564,33 @@ func RecordClientDevice(c *gin.Context, subId string) {
 	if err == nil && nc.Id > 0 {
 		nodeClientId = nc.Id
 		clientEmail = nc.Email
-		updates := map[string]any{
-			"last_sub_time": now,
-			"last_sub_ip":   info.IP,
+		updates := make(map[string]any)
+		if info.IP != "" && nc.LastSubIP != info.IP {
+			updates["last_sub_ip"] = info.IP
 		}
-		if info.Model != "" {
+		if info.Model != "" && nc.DeviceModel != info.Model {
 			updates["device_model"] = info.Model
 		}
-		if info.HWID != "" {
+		if info.HWID != "" && nc.DeviceHWID != info.HWID {
 			updates["device_hwid"] = info.HWID
 		}
-		if info.OS != "" {
+		if info.OS != "" && nc.LastOS != info.OS {
 			updates["last_os"] = info.OS
 		}
-		if info.ClientApp != "" {
+		if info.ClientApp != "" && nc.LastClientApp != info.ClientApp {
 			updates["last_client_app"] = info.ClientApp
 		}
-		if info.UserAgent != "" {
+		if info.UserAgent != "" && nc.LastUserAgent != info.UserAgent {
 			updates["last_user_agent"] = info.UserAgent
 		}
-		_ = db.Model(&nc).Updates(updates).Error
+		if len(updates) > 0 {
+			_ = db.Model(&nc).Updates(updates).Error
+		}
+		if nc.LastSubTime <= now-writeIntervalMs {
+			_ = db.Model(&model.NodeClient{}).
+				Where("id = ? AND last_sub_time <= ?", nc.Id, now-writeIntervalMs).
+				Update("last_sub_time", now).Error
+		}
 	}
 
 	// 2. Fetch all existing devices associated with this client / subId
@@ -618,11 +627,8 @@ func RecordClientDevice(c *gin.Context, subId string) {
 	}
 
 	if matchedDev != nil {
-		// Update existing device record
-		devUpdates := map[string]any{
-			"last_seen": now,
-			"ip":        info.IP,
-		}
+		// Update changed device metadata immediately and throttle last-seen writes.
+		devUpdates := make(map[string]any)
 		if nodeClientId > 0 && matchedDev.NodeClientId == 0 {
 			devUpdates["node_client_id"] = nodeClientId
 		}
@@ -632,22 +638,32 @@ func RecordClientDevice(c *gin.Context, subId string) {
 		if subId != "" && matchedDev.SubID == "" {
 			devUpdates["sub_id"] = subId
 		}
-		if info.HWID != "" {
+		if info.HWID != "" && matchedDev.HWID != info.HWID {
 			devUpdates["hwid"] = info.HWID
 		}
-		if info.Model != "" {
+		if info.Model != "" && matchedDev.Model != info.Model {
 			devUpdates["model"] = info.Model
 		}
-		if info.OS != "" {
+		if info.OS != "" && matchedDev.OS != info.OS {
 			devUpdates["os"] = info.OS
 		}
-		if info.ClientApp != "" {
+		if info.ClientApp != "" && matchedDev.ClientApp != info.ClientApp {
 			devUpdates["client_app"] = info.ClientApp
 		}
-		if info.UserAgent != "" {
+		if info.UserAgent != "" && matchedDev.UserAgent != info.UserAgent {
 			devUpdates["user_agent"] = info.UserAgent
 		}
-		_ = db.Model(matchedDev).Updates(devUpdates).Error
+		if info.IP != "" && matchedDev.IP != info.IP {
+			devUpdates["ip"] = info.IP
+		}
+		if len(devUpdates) > 0 {
+			_ = db.Model(matchedDev).Updates(devUpdates).Error
+		}
+		if matchedDev.LastSeen <= now-writeIntervalMs {
+			_ = db.Model(&model.ClientDevice{}).
+				Where("id = ? AND last_seen <= ?", matchedDev.Id, now-writeIntervalMs).
+				Update("last_seen", now).Error
+		}
 	} else {
 		// Insert brand new device record
 		newDev := model.ClientDevice{

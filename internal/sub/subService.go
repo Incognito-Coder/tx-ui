@@ -99,11 +99,28 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 	}
 	nodeHosts := s.getNodeHostMap()
 
-	for _, inbound := range inbounds {
+	clientsByInbound := make([][]model.Client, len(inbounds))
+	for i, inbound := range inbounds {
 		clients, err := s.getClients(inbound)
 		if err != nil {
 			logger.Error("SubService - GetClients: Unable to get clients from inbound")
 		}
+		clientsByInbound[i] = clients
+	}
+	clientTrafficByInboundEmail := s.loadSubscriptionClientTraffics(inbounds, clientsByInbound, subId)
+	for inboundIndex, inbound := range inbounds {
+		inbound.ClientStats = inbound.ClientStats[:0]
+		for _, client := range clientsByInbound[inboundIndex] {
+			if client.Enable && client.SubID == subId {
+				if traffic, ok := clientTrafficByInboundEmail[inboundClientTrafficKey{inboundID: inbound.Id, email: client.Email}]; ok {
+					inbound.ClientStats = append(inbound.ClientStats, traffic)
+				}
+			}
+		}
+	}
+
+	for inboundIndex, inbound := range inbounds {
+		clients := clientsByInbound[inboundIndex]
 		if len(clients) == 0 {
 			continue
 		}
@@ -122,11 +139,11 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 
 		for _, client := range clients {
 			if client.Enable && client.SubID == subId {
-				link := localSvc.getLink(inbound, client.Email)
+				link := localSvc.getLink(inbound, client.Email, client)
 				if link != "" {
 					result = append(result, link)
 				}
-				clientTraffics = append(clientTraffics, localSvc.getClientTraffics(inbound.ClientStats, client.Email))
+				clientTraffics = append(clientTraffics, localSvc.getClientTraffics(clientTrafficByInboundEmail, inbound.Id, client.Email))
 				emails = append(emails, client.Email)
 			}
 		}
@@ -220,7 +237,7 @@ func (s *SubService) prepareSubscriptionTraffic(subId string, clientTraffics []x
 func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Preload("ClientStats").Where(`id in (
+	err := db.Model(model.Inbound{}).Where(`id in (
 		SELECT DISTINCT inbounds.id
 		FROM inbounds,
 			JSON_EACH(COALESCE(JSON_EXTRACT(inbounds.settings, '$.clients'), JSON_EXTRACT(inbounds.settings, '$.users'), JSON_EXTRACT(inbounds.settings, '$.peers'))) AS client
@@ -245,7 +262,7 @@ func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) 
 func (s *SubService) getInboundsByEmail(email string) ([]*model.Inbound, error) {
 	db := database.GetDB()
 	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Preload("ClientStats").Where(`id in (
+	err := db.Model(model.Inbound{}).Where(`id in (
 		SELECT DISTINCT inbounds.id
 		FROM inbounds,
 			JSON_EACH(COALESCE(JSON_EXTRACT(inbounds.settings, '$.clients'), JSON_EXTRACT(inbounds.settings, '$.users'), JSON_EXTRACT(inbounds.settings, '$.peers'))) AS client
@@ -265,7 +282,7 @@ func (s *SubService) getInboundsByEmail(email string) ([]*model.Inbound, error) 
 		return nil, err
 	}
 	if len(inbounds) == 0 {
-		_ = db.Model(model.Inbound{}).Preload("ClientStats").Where(`id in (
+		_ = db.Model(model.Inbound{}).Where(`id in (
 			SELECT DISTINCT inbounds.id
 			FROM inbounds,
 				JSON_EACH(COALESCE(JSON_EXTRACT(inbounds.settings, '$.clients'), JSON_EXTRACT(inbounds.settings, '$.users'), JSON_EXTRACT(inbounds.settings, '$.peers'))) AS client
@@ -281,7 +298,37 @@ func (s *SubService) getInboundsByEmail(email string) ([]*model.Inbound, error) 
 				AND inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
 		)`, email, email).Find(&inbounds).Error
 	}
+	s.loadClientTrafficForEmail(inbounds, email)
 	return inbounds, nil
+}
+
+func (s *SubService) loadClientTrafficForEmail(inbounds []*model.Inbound, email string) {
+	if len(inbounds) == 0 {
+		return
+	}
+	db := database.GetDB()
+	if db == nil {
+		return
+	}
+
+	inboundIDs := make([]int, 0, len(inbounds))
+	for _, inbound := range inbounds {
+		inboundIDs = append(inboundIDs, inbound.Id)
+	}
+	var rows []xray.ClientTraffic
+	if err := db.Model(&xray.ClientTraffic{}).
+		Where("inbound_id IN ? AND LOWER(email) = LOWER(?)", inboundIDs, email).
+		Find(&rows).Error; err != nil {
+		logger.Warningf("SubService - loading traffic for email failed: %v", err)
+		return
+	}
+	trafficByInbound := make(map[int][]xray.ClientTraffic, len(rows))
+	for _, row := range rows {
+		trafficByInbound[row.InboundId] = append(trafficByInbound[row.InboundId], row)
+	}
+	for _, inbound := range inbounds {
+		inbound.ClientStats = trafficByInbound[inbound.Id]
+	}
 }
 
 func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, error) {
@@ -407,7 +454,7 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 		localSvc.address = localSvc.resolveInboundAddress(inbound, baseHost, nodeHosts)
 		for _, c := range clients {
 			if strings.EqualFold(c.Email, canonicalEmail) {
-				link := localSvc.getLink(inbound, c.Email)
+				link := localSvc.getLink(inbound, c.Email, c)
 				if link != "" {
 					result = append(result, link)
 				}
@@ -421,7 +468,6 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 
 	return canonicalEmail, result, nil
 }
-
 
 // getClients returns the inbound's own clients merged with clients synthesised
 // from node clients linked to this inbound, so subscription links can be
@@ -439,13 +485,65 @@ func (s *SubService) getClients(inbound *model.Inbound) ([]model.Client, error) 
 	return merged, nil
 }
 
-func (s *SubService) getClientTraffics(traffics []xray.ClientTraffic, email string) xray.ClientTraffic {
-	for _, traffic := range traffics {
-		if traffic.Email == email {
-			return traffic
+type inboundClientTrafficKey struct {
+	inboundID int
+	email     string
+}
+
+func (s *SubService) loadSubscriptionClientTraffics(inbounds []*model.Inbound, clientsByInbound [][]model.Client, subId string) map[inboundClientTrafficKey]xray.ClientTraffic {
+	const emailBatchSize = 500
+
+	emailsByInbound := make(map[int][]string)
+	seenByInbound := make(map[int]map[string]struct{})
+	for i, inbound := range inbounds {
+		if i >= len(clientsByInbound) {
+			break
+		}
+		for _, client := range clientsByInbound[i] {
+			if !client.Enable || client.SubID != subId {
+				continue
+			}
+			if seenByInbound[inbound.Id] == nil {
+				seenByInbound[inbound.Id] = make(map[string]struct{})
+			}
+			if _, seen := seenByInbound[inbound.Id][client.Email]; seen {
+				continue
+			}
+			seenByInbound[inbound.Id][client.Email] = struct{}{}
+			emailsByInbound[inbound.Id] = append(emailsByInbound[inbound.Id], client.Email)
 		}
 	}
-	return xray.ClientTraffic{}
+
+	trafficByClient := make(map[inboundClientTrafficKey]xray.ClientTraffic)
+	db := database.GetDB()
+	if db == nil {
+		return trafficByClient
+	}
+	for inboundID, emails := range emailsByInbound {
+		for start := 0; start < len(emails); start += emailBatchSize {
+			end := start + emailBatchSize
+			if end > len(emails) {
+				end = len(emails)
+			}
+			var rows []xray.ClientTraffic
+			if err := db.Model(&xray.ClientTraffic{}).
+				Select("inbound_id, email, enable, up, down, total, expiry_time").
+				Where("inbound_id = ? AND email IN ?", inboundID, emails[start:end]).
+				Find(&rows).Error; err != nil {
+				logger.Warningf("SubService - loading subscription traffic for inbound %d failed: %v", inboundID, err)
+				continue
+			}
+			for _, row := range rows {
+				key := inboundClientTrafficKey{inboundID: row.InboundId, email: row.Email}
+				trafficByClient[key] = row
+			}
+		}
+	}
+	return trafficByClient
+}
+
+func (s *SubService) getClientTraffics(trafficByClient map[inboundClientTrafficKey]xray.ClientTraffic, inboundID int, email string) xray.ClientTraffic {
+	return trafficByClient[inboundClientTrafficKey{inboundID: inboundID, email: email}]
 }
 
 func (s *SubService) getFallbackMaster(dest string, streamSettings string) (string, int, string, error) {
@@ -471,31 +569,31 @@ func (s *SubService) getFallbackMaster(dest string, streamSettings string) (stri
 	return inbound.Listen, inbound.Port, string(modifiedStream), nil
 }
 
-func (s *SubService) getLink(inbound *model.Inbound, email string) string {
+func (s *SubService) getLink(inbound *model.Inbound, email string, client model.Client) string {
 	switch inbound.Protocol {
 	case "vmess":
-		return s.genVmessLink(inbound, email)
+		return s.genVmessLink(inbound, email, client)
 	case "vless":
-		return s.genVlessLink(inbound, email)
+		return s.genVlessLink(inbound, email, client)
 	case "trojan":
-		return s.genTrojanLink(inbound, email)
+		return s.genTrojanLink(inbound, email, client)
 	case "shadowsocks":
-		return s.genShadowsocksLink(inbound, email)
+		return s.genShadowsocksLink(inbound, email, client)
 	case "hysteria":
-		return s.genHysteriaLink(inbound, email)
+		return s.genHysteriaLink(inbound, email, client)
 	case "wireguard":
-		return s.genWireguardLink(inbound, email)
+		return s.genWireguardLink(inbound, email, client)
 	case "masque":
-		return s.genMasqueLink(inbound, email)
+		return s.genMasqueLink(inbound, email, client)
 	case "mtproto":
-		return s.genMtprotoLink(inbound, email)
+		return s.genMtprotoLink(inbound, email, client)
 	case "amneziawg":
-		return s.genAmneziaWGLink(inbound, email)
+		return s.genAmneziaWGLink(inbound, email, client)
 	}
 	return ""
 }
 
-func (s *SubService) genMasqueLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genMasqueLink(inbound *model.Inbound, email string, client model.Client) string {
 	address := s.address
 	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
@@ -505,18 +603,6 @@ func (s *SubService) genMasqueLink(inbound *model.Inbound, email string) string 
 	}
 	var stream map[string]interface{}
 	json.Unmarshal([]byte(inbound.StreamSettings), &stream)
-	clients, _ := s.getClients(inbound)
-	clientIndex := -1
-	for i, client := range clients {
-		if strings.EqualFold(client.Email, email) {
-			clientIndex = i
-			break
-		}
-	}
-	if clientIndex < 0 || clientIndex >= len(clients) {
-		return ""
-	}
-	client := clients[clientIndex]
 	clientPass := client.Password
 	if clientPass == "" {
 		clientPass = client.Pass
@@ -669,22 +755,11 @@ func getWireguardPubKey(privKeyB64 string) string {
 	return base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 }
 
-func (s *SubService) genWireguardLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genWireguardLink(inbound *model.Inbound, email string, client model.Client) string {
 	if inbound.Protocol != model.WireGuard {
 		return ""
 	}
-	clients, _ := s.getClients(inbound)
-	var targetClient *model.Client
-	for _, client := range clients {
-		if client.Email == email {
-			c := client
-			targetClient = &c
-			break
-		}
-	}
-	if targetClient == nil {
-		return ""
-	}
+	targetClient := &client
 
 	var settings map[string]interface{}
 	json.Unmarshal([]byte(inbound.Settings), &settings)
@@ -837,22 +912,11 @@ func (s *SubService) genWireguardLink(inbound *model.Inbound, email string) stri
 	return u.String()
 }
 
-func (s *SubService) genMtprotoLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genMtprotoLink(inbound *model.Inbound, email string, client model.Client) string {
 	if inbound.Protocol != model.MTProto {
 		return ""
 	}
-	clients, _ := s.getClients(inbound)
-	var targetClient *model.Client
-	for _, client := range clients {
-		if strings.EqualFold(client.Email, email) {
-			c := client
-			targetClient = &c
-			break
-		}
-	}
-	if targetClient == nil {
-		return ""
-	}
+	targetClient := &client
 
 	secret := targetClient.Secret
 	if !model.IsValidMtprotoSecret(secret) {
@@ -1046,22 +1110,11 @@ func (s *SubService) buildAmneziaWGConf(server *amneziawg.ServerSettings, target
 	return b.String()
 }
 
-func (s *SubService) genAmneziaWGLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genAmneziaWGLink(inbound *model.Inbound, email string, client model.Client) string {
 	if inbound.Protocol != model.AmneziaWG {
 		return ""
 	}
-	clients, _ := s.getClients(inbound)
-	var targetClient *model.Client
-	for _, client := range clients {
-		if strings.EqualFold(client.Email, email) {
-			c := client
-			targetClient = &c
-			break
-		}
-	}
-	if targetClient == nil {
-		return ""
-	}
+	targetClient := &client
 
 	var parsed amneziawg.InboundSettings
 	if err := json.Unmarshal([]byte(inbound.Settings), &parsed); err != nil || parsed.Server == nil {
@@ -1116,7 +1169,7 @@ func (s *SubService) genAmneziaWGLink(inbound *model.Inbound, email string) stri
 	return link
 }
 
-func (s *SubService) genHysteriaLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genHysteriaLink(inbound *model.Inbound, email string, client model.Client) string {
 	address := s.address
 	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" {
 		address = inbound.Listen
@@ -1126,18 +1179,7 @@ func (s *SubService) genHysteriaLink(inbound *model.Inbound, email string) strin
 	}
 	var stream map[string]interface{}
 	json.Unmarshal([]byte(inbound.StreamSettings), &stream)
-	clients, _ := s.getClients(inbound)
-	clientIndex := -1
-	for i, client := range clients {
-		if client.Email == email {
-			clientIndex = i
-			break
-		}
-	}
-	if clientIndex < 0 || clientIndex >= len(clients) {
-		return ""
-	}
-	auth := clients[clientIndex].Auth
+	auth := client.Auth
 	if auth == "" {
 		if hySettings, ok := stream["hysteriaSettings"].(map[string]interface{}); ok {
 			if a, ok := hySettings["auth"].(string); ok {
@@ -1298,7 +1340,7 @@ func (s *SubService) genHysteriaLink(inbound *model.Inbound, email string) strin
 	return url.String()
 }
 
-func (s *SubService) genVmessLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genVmessLink(inbound *model.Inbound, email string, client model.Client) string {
 	if inbound.Protocol != model.VMESS {
 		return ""
 	}
@@ -1426,19 +1468,8 @@ func (s *SubService) genVmessLink(inbound *model.Inbound, email string) string {
 		}
 	}
 
-	clients, _ := s.getClients(inbound)
-	clientIndex := -1
-	for i, client := range clients {
-		if client.Email == email {
-			clientIndex = i
-			break
-		}
-	}
-	if clientIndex < 0 || clientIndex >= len(clients) {
-		return ""
-	}
-	obj["id"] = clients[clientIndex].ID
-	obj["scy"] = clients[clientIndex].Security
+	obj["id"] = client.ID
+	obj["scy"] = client.Security
 
 	if fmStr := getClientFinalMaskString(stream); fmStr != "" {
 		obj["fm"] = fmStr
@@ -1548,7 +1579,7 @@ func formatRawQuery(q url.Values) string {
 	return queryReplacer.Replace(q.Encode())
 }
 
-func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genVlessLink(inbound *model.Inbound, email string, client model.Client) string {
 	address := s.address
 	if inbound.Protocol != model.VLESS {
 		return ""
@@ -1558,18 +1589,7 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 
 	var stream map[string]interface{}
 	json.Unmarshal([]byte(inbound.StreamSettings), &stream)
-	clients, _ := s.getClients(inbound)
-	clientIndex := -1
-	for i, client := range clients {
-		if client.Email == email {
-			clientIndex = i
-			break
-		}
-	}
-	if clientIndex < 0 || clientIndex >= len(clients) {
-		return ""
-	}
-	uuid := clients[clientIndex].ID
+	uuid := client.ID
 	port := inbound.Port
 	streamNetwork, _ := stream["network"].(string)
 	params := make(map[string]string)
@@ -1703,8 +1723,8 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 			}
 		}
 
-		if streamNetwork == "tcp" && len(clients[clientIndex].Flow) > 0 {
-			params["flow"] = clients[clientIndex].Flow
+		if streamNetwork == "tcp" && len(client.Flow) > 0 {
+			params["flow"] = client.Flow
 		}
 	}
 
@@ -1757,8 +1777,8 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 			}
 		}
 
-		if streamNetwork == "tcp" && len(clients[clientIndex].Flow) > 0 {
-			params["flow"] = clients[clientIndex].Flow
+		if streamNetwork == "tcp" && len(client.Flow) > 0 {
+			params["flow"] = client.Flow
 		}
 	}
 
@@ -1826,25 +1846,14 @@ func (s *SubService) genVlessLink(inbound *model.Inbound, email string) string {
 	return url.String()
 }
 
-func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genTrojanLink(inbound *model.Inbound, email string, client model.Client) string {
 	address := s.address
 	if inbound.Protocol != model.Trojan {
 		return ""
 	}
 	var stream map[string]interface{}
 	json.Unmarshal([]byte(inbound.StreamSettings), &stream)
-	clients, _ := s.getClients(inbound)
-	clientIndex := -1
-	for i, client := range clients {
-		if client.Email == email {
-			clientIndex = i
-			break
-		}
-	}
-	if clientIndex < 0 || clientIndex >= len(clients) {
-		return ""
-	}
-	password := clients[clientIndex].Password
+	password := client.Password
 	port := inbound.Port
 	streamNetwork, _ := stream["network"].(string)
 	params := make(map[string]string)
@@ -2018,8 +2027,8 @@ func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string 
 			}
 		}
 
-		if streamNetwork == "tcp" && len(clients[clientIndex].Flow) > 0 {
-			params["flow"] = clients[clientIndex].Flow
+		if streamNetwork == "tcp" && len(client.Flow) > 0 {
+			params["flow"] = client.Flow
 		}
 	}
 
@@ -2088,29 +2097,18 @@ func (s *SubService) genTrojanLink(inbound *model.Inbound, email string) string 
 	return url.String()
 }
 
-func (s *SubService) genShadowsocksLink(inbound *model.Inbound, email string) string {
+func (s *SubService) genShadowsocksLink(inbound *model.Inbound, email string, client model.Client) string {
 	address := s.address
 	if inbound.Protocol != model.Shadowsocks {
 		return ""
 	}
 	var stream map[string]interface{}
 	json.Unmarshal([]byte(inbound.StreamSettings), &stream)
-	clients, _ := s.getClients(inbound)
 
 	var settings map[string]interface{}
 	json.Unmarshal([]byte(inbound.Settings), &settings)
 	inboundPassword, _ := settings["password"].(string)
 	method, _ := settings["method"].(string)
-	clientIndex := -1
-	for i, client := range clients {
-		if client.Email == email {
-			clientIndex = i
-			break
-		}
-	}
-	if clientIndex < 0 && (len(clients) > 0 || inboundPassword == "") {
-		return ""
-	}
 	streamNetwork, _ := stream["network"].(string)
 	params := make(map[string]string)
 	params["type"] = streamNetwork
@@ -2237,19 +2235,15 @@ func (s *SubService) genShadowsocksLink(inbound *model.Inbound, email string) st
 	}
 
 	var encPart string
-	if clientIndex >= 0 {
-		clientPwd := clients[clientIndex].Password
-		if clients[clientIndex].SSPassword != "" {
-			clientPwd = clients[clientIndex].SSPassword
+	clientPwd := client.Password
+	if client.SSPassword != "" {
+		clientPwd = client.SSPassword
+	}
+	encPart = fmt.Sprintf("%s:%s", method, clientPwd)
+	if len(method) > 0 && method[0] == '2' {
+		if inboundPassword != "" {
+			encPart = fmt.Sprintf("%s:%s:%s", method, inboundPassword, clientPwd)
 		}
-		encPart = fmt.Sprintf("%s:%s", method, clientPwd)
-		if len(method) > 0 && method[0] == '2' {
-			if inboundPassword != "" {
-				encPart = fmt.Sprintf("%s:%s:%s", method, inboundPassword, clientPwd)
-			}
-		}
-	} else {
-		encPart = fmt.Sprintf("%s:%s", method, inboundPassword)
 	}
 
 	externalProxies, _ := stream["externalProxy"].([]interface{})
@@ -2567,5 +2561,3 @@ func applyExternalProxyTlsParams(params map[string]string, ep map[string]interfa
 		}
 	}
 }
-
-
