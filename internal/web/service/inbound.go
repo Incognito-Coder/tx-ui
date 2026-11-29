@@ -1487,11 +1487,20 @@ func (s *InboundService) syncNodeClientOnUpdate(tx *gorm.DB, oldEmail string, cl
 		return fmt.Errorf("updating NodeClient %d: %w", nc.Id, err)
 	}
 
+	effectiveNC := nc
+	effectiveNC.Enable = client.Enable
+	effectiveNC.ExpiryTime = client.ExpiryTime
+	effectiveNC.TotalGB = client.TotalGB
+	if client.Email != "" {
+		effectiveNC.Email = client.Email
+	}
+	effectiveEnable := isNodeClientEligible(tx, &effectiveNC)
+
 	trafficUpdates := map[string]interface{}{
 		"total":       client.TotalGB,
 		"expiry_time": client.ExpiryTime,
 		"reset":       client.Reset,
-		"enable":      client.Enable,
+		"enable":      effectiveEnable,
 	}
 	if client.Email != "" {
 		trafficUpdates["email"] = client.Email
@@ -1539,10 +1548,14 @@ func (s *InboundService) syncNodeClientOnUpdate(tx *gorm.DB, oldEmail string, cl
 				hs = NewHotSyncSession()
 				ownSession = true
 			}
-			if !client.Enable {
-				hs.RemoveUser(&otherInbound, lookupEmail)
-				if nc.Email != "" && !strings.EqualFold(nc.Email, lookupEmail) {
-					hs.RemoveUser(&otherInbound, nc.Email)
+			if !effectiveEnable {
+				if otherInbound.NodeId > 0 {
+					hs.ForceSyncNode(otherInbound.NodeId)
+				} else {
+					hs.RemoveUser(&otherInbound, lookupEmail)
+					if nc.Email != "" && !strings.EqualFold(nc.Email, lookupEmail) {
+						hs.RemoveUser(&otherInbound, nc.Email)
+					}
 				}
 			} else {
 				if lookupEmail != "" && nc.Email != "" && !strings.EqualFold(lookupEmail, nc.Email) {
@@ -1552,7 +1565,7 @@ func (s *InboundService) syncNodeClientOnUpdate(tx *gorm.DB, oldEmail string, cl
 				if flow == "" {
 					flow = client.Flow
 				}
-				hs.AddNodeClient(&otherInbound, &nc, flow)
+				hs.AddNodeClient(&otherInbound, &effectiveNC, flow, tx)
 			}
 			if ownSession {
 				_ = hs.Flush()
@@ -2046,7 +2059,14 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 		if oldClients[clientIndex].Enable {
 			hs.RemoveUser(oldInbound, oldEmail)
 		}
-		if clients[0].Enable {
+		clientActive := clients[0].Enable
+		if clientActive && clients[0].Email != "" {
+			var ctEnable bool
+			if err := tx.Model(&xray.ClientTraffic{}).Select("enable").Where("LOWER(email) = LOWER(?) AND inbound_id = ?", clients[0].Email, data.Id).First(&ctEnable).Error; err == nil {
+				clientActive = ctEnable
+			}
+		}
+		if clientActive {
 			userMap, ok := BuildClientUserMap(oldInbound, &clients[0])
 			if !ok {
 				if oldInbound.NodeId > 0 {
@@ -2057,6 +2077,8 @@ func (s *InboundService) UpdateInboundClient(data *model.Inbound, clientId strin
 			} else {
 				hs.AddRawUser(oldInbound, userMap, clients[0].Email)
 			}
+		} else if oldInbound.NodeId > 0 && oldClients[clientIndex].Enable {
+			hs.ForceSyncNode(oldInbound.NodeId)
 		} else if isNonXraySidecarProtocol(oldInbound.Protocol) {
 			if oldInbound.NodeId > 0 {
 				hs.MarkNodeDirty(oldInbound.NodeId)
@@ -2516,6 +2538,7 @@ func (s *InboundService) ensureClientTrafficRowsForNodeClients(tx *gorm.DB, emai
 	type nodeClientLinkInfo struct {
 		Id         int
 		Email      string
+		Enable     bool
 		TotalGB    int64
 		ExpiryTime int64
 		Reset      int
@@ -2526,23 +2549,34 @@ func (s *InboundService) ensureClientTrafficRowsForNodeClients(tx *gorm.DB, emai
 		return nil
 	}
 
+	lowerEmails := make([]string, 0, len(emails))
+	for _, e := range emails {
+		if trimmed := strings.ToLower(strings.TrimSpace(e)); trimmed != "" {
+			lowerEmails = append(lowerEmails, trimmed)
+		}
+	}
+	if len(lowerEmails) == 0 {
+		return nil
+	}
+
 	var linkInfos []nodeClientLinkInfo
 	err := tx.Table("node_clients").
-		Select("node_clients.id, node_clients.email, node_clients.total_gb, node_clients.expiry_time, node_clients.reset, node_client_links.inbound_id").
+		Select("node_clients.id, node_clients.email, node_clients.enable, node_clients.total_gb, node_clients.expiry_time, node_clients.reset, node_client_links.inbound_id").
 		Joins("JOIN node_client_links ON node_client_links.node_client_id = node_clients.id").
-		Where("node_clients.email IN (?)", emails).
+		Where("LOWER(node_clients.email) IN (?)", lowerEmails).
 		Scan(&linkInfos).Error
 	if err != nil {
 		return err
 	}
 
+	now := time.Now().Unix() * 1000
 	for _, info := range linkInfos {
 		if info.Email == "" {
 			continue
 		}
 
 		ct := &xray.ClientTraffic{}
-		result := tx.Where("email = ? AND inbound_id = ?", info.Email, info.InboundId).First(ct)
+		result := tx.Where("LOWER(email) = LOWER(?) AND inbound_id = ?", info.Email, info.InboundId).First(ct)
 		if result.Error != nil && result.Error != gorm.ErrRecordNotFound {
 			return result.Error
 		}
@@ -2560,11 +2594,15 @@ func (s *InboundService) ensureClientTrafficRowsForNodeClients(tx *gorm.DB, emai
 				}
 			}
 
+			shouldEnable := info.Enable &&
+				!(info.ExpiryTime > 0 && info.ExpiryTime <= now) &&
+				!(info.TotalGB > 0 && (maxUp+maxDown) >= info.TotalGB)
+
 			nodeClientId := info.Id
 			ct = &xray.ClientTraffic{
 				InboundId:    info.InboundId,
 				Email:        info.Email,
-				Enable:       true,
+				Enable:       shouldEnable,
 				Up:           maxUp,
 				Down:         maxDown,
 				Total:        info.TotalGB,
@@ -2700,7 +2738,7 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, hs *HotSyncSession) (bool
 	}
 
 	// Auto-renew NodeClients whose reset interval has elapsed
-	if err := s.nodeClientService.AutoRenew(tx); err != nil {
+	if err := s.nodeClientService.autoRenewWithSession(tx, hs); err != nil {
 		logger.Warning("Error in auto-renewing node clients:", err)
 	}
 
@@ -2727,9 +2765,9 @@ func (s *InboundService) disableInvalidInbounds(tx *gorm.DB, hs *HotSyncSession)
 	for _, target := range targets {
 		if target.NodeId > 0 {
 			if hs != nil {
-				hs.MarkNodeDirty(target.NodeId)
+				hs.ForceSyncNode(target.NodeId)
 			} else {
-				MarkNodeDirty(target.NodeId)
+				MarkNodeForceSync(target.NodeId)
 				go func(id int) {
 					_ = SyncNode(id, false)
 				}(target.NodeId)
@@ -2766,13 +2804,14 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB, hs *HotSyncSession) 
 	needRestart := false
 
 	var results []struct {
-		Tag    string
-		NodeId int
-		Email  string
+		Tag          string
+		NodeId       int
+		Email        string
+		NodeClientId *int
 	}
 
 	err := tx.Table("inbounds").
-		Select("inbounds.tag, inbounds.node_id, client_traffics.email").
+		Select("inbounds.tag, inbounds.node_id, client_traffics.email, client_traffics.node_client_id").
 		Joins("JOIN client_traffics ON inbounds.id = client_traffics.inbound_id").
 		Where("((client_traffics.total > 0 AND client_traffics.up + client_traffics.down >= client_traffics.total) OR (client_traffics.expiry_time > 0 AND client_traffics.expiry_time <= ?)) AND client_traffics.enable = ?", now, true).
 		Scan(&results).Error
@@ -2781,12 +2820,25 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB, hs *HotSyncSession) 
 	}
 
 	hasLocalClient := false
+	preDisabledNCIds := make(map[int]bool)
 	for _, result := range results {
+		if result.NodeClientId != nil && *result.NodeClientId > 0 {
+			preDisabledNCIds[*result.NodeClientId] = true
+		}
 		if result.NodeId == 0 {
 			hasLocalClient = true
-		}
-		if hs != nil {
-			hs.RemoveUser(&model.Inbound{Tag: result.Tag, NodeId: result.NodeId}, result.Email)
+			if hs != nil {
+				hs.RemoveUser(&model.Inbound{Tag: result.Tag, NodeId: result.NodeId}, result.Email)
+			}
+		} else {
+			if hs != nil {
+				hs.ForceSyncNode(result.NodeId)
+			} else {
+				MarkNodeForceSync(result.NodeId)
+				go func(id int) {
+					_ = SyncNode(id, false)
+				}(result.NodeId)
+			}
 		}
 	}
 
@@ -2802,10 +2854,10 @@ func (s *InboundService) disableInvalidClients(tx *gorm.DB, hs *HotSyncSession) 
 		needRestart = true
 	}
 
-	// Disable exhausted/expired NodeClients
-	ncChanged, err := s.nodeClientService.DisableExhausted(tx)
-	if err != nil {
-		logger.Warning("Error in disabling exhausted node clients:", err)
+	// Disable exhausted/expired NodeClients across all linked inbounds cleanly in the same tx.
+	ncChanged, ncErr := s.nodeClientService.disableExhaustedWithSession(tx, hs, preDisabledNCIds)
+	if ncErr != nil {
+		logger.Warning("Error in disabling exhausted node clients:", ncErr)
 	}
 	if ncChanged {
 		needRestart = true
@@ -2887,10 +2939,17 @@ func (s *InboundService) BuildInboundConfig(inbound *model.Inbound, txs ...*gorm
 		}
 	}
 	if ok {
+		now := time.Now().Unix() * 1000
 		disabledEmails := make(map[string]bool)
 		for _, clientTraffic := range inbound.ClientStats {
-			if !clientTraffic.Enable {
-				disabledEmails[clientTraffic.Email] = true
+			emailKey := strings.ToLower(strings.TrimSpace(clientTraffic.Email))
+			if emailKey == "" {
+				continue
+			}
+			exhausted := clientTraffic.Total > 0 && (clientTraffic.Up+clientTraffic.Down) >= clientTraffic.Total
+			expired := clientTraffic.ExpiryTime > 0 && clientTraffic.ExpiryTime <= now
+			if !clientTraffic.Enable || exhausted || expired {
+				disabledEmails[emailKey] = true
 			}
 		}
 
@@ -2900,8 +2959,12 @@ func (s *InboundService) BuildInboundConfig(inbound *model.Inbound, txs ...*gorm
 			if !isMap {
 				continue
 			}
+			if cEnable, hasEnable := c["enable"].(bool); hasEnable && !cEnable {
+				continue
+			}
 			email, _ := c["email"].(string)
-			if email != "" && disabledEmails[email] {
+			emailKey := strings.ToLower(strings.TrimSpace(email))
+			if emailKey != "" && disabledEmails[emailKey] {
 				logger.Infof("Remove Inbound User %s due to expiration or traffic limit", email)
 				continue
 			}

@@ -439,6 +439,7 @@ func (a *Agent) applyConfig(rawConfig json.RawMessage, hash string, force bool) 
 	}
 
 	if a.proc != nil && a.proc.IsRunning() {
+		a.collectLockedTraffic()
 		_ = a.proc.Stop()
 	}
 
@@ -481,6 +482,7 @@ func (a *Agent) handleStop(w http.ResponseWriter, r *http.Request) {
 	a.manuallyStopped = true
 	var stopErr error
 	if a.proc != nil && a.proc.IsRunning() {
+		a.collectLockedTraffic()
 		stopErr = a.proc.Stop()
 	}
 	a.mu.Unlock()
@@ -546,24 +548,10 @@ func mergeTrafficBatches(existing *pendingTrafficBatch, traffics []*xray.Traffic
 	return existing
 }
 
-func (a *Agent) handleTraffic(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		return
-	}
-
-	var req TrafficRequest
-	if r.Body != nil {
-		_ = json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&req)
-	}
-
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if a.pendingTraffic != nil && req.AckBatchID != "" && req.AckBatchID == a.pendingTraffic.BatchID {
-		a.pendingTraffic = nil
-	}
-
+// collectLockedTraffic queries Xray StatsService (resetting Xray's counters) and merges
+// deltas into pendingTraffic so no traffic is lost across restarts or transient errors.
+// Caller must hold a.mu.
+func (a *Agent) collectLockedTraffic() (bool, *pendingTrafficBatch, []string) {
 	running := a.proc != nil && a.proc.IsRunning()
 	var traffics []*xray.Traffic
 	var clientTraffics []*xray.ClientTraffic
@@ -596,6 +584,28 @@ func (a *Agent) handleTraffic(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a.pendingTraffic = nil
 	}
+	return running, merged, onlines
+}
+
+func (a *Agent) handleTraffic(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
+	}
+
+	var req TrafficRequest
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&req)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.pendingTraffic != nil && req.AckBatchID != "" && req.AckBatchID == a.pendingTraffic.BatchID {
+		a.pendingTraffic = nil
+	}
+
+	running, merged, onlines := a.collectLockedTraffic()
 
 	writeJSON(w, http.StatusOK, TrafficResponse{
 		BatchID:        merged.BatchID,

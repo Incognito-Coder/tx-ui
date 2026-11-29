@@ -16,11 +16,14 @@ import (
 	"sync"
 	"time"
 
+	"x-ui/internal/database"
 	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
 	"x-ui/internal/node"
 	"x-ui/internal/util/wireguard"
 	"x-ui/xray"
+
+	"gorm.io/gorm"
 	"strconv"
 	"strings"
 )
@@ -36,7 +39,8 @@ var (
 	nodeOpLocksMu   sync.Mutex
 	nodeOpLocks     = make(map[int]*sync.Mutex)
 	nodeDirtyMu     sync.Mutex
-	nodeDirty       = make(map[int]bool)
+	nodeDirty       = make(map[int]uint64)
+	nodeForceSync   = make(map[int]uint64)
 	nodeAckMu       sync.Mutex
 	nodeAckBatchIDs = make(map[int]string)
 	nodeOnlineMu    sync.RWMutex
@@ -70,20 +74,56 @@ func MarkNodeDirty(nodeId int) {
 		return
 	}
 	nodeDirtyMu.Lock()
-	nodeDirty[nodeId] = true
+	nodeDirty[nodeId]++
 	nodeDirtyMu.Unlock()
+}
+
+// MarkNodeForceSync marks a node as needing an unconditional Xray restart on the next sync
+// so active sessions of exhausted/expired/disabled clients are terminated immediately.
+func MarkNodeForceSync(nodeId int) {
+	if nodeId <= 0 {
+		return
+	}
+	nodeDirtyMu.Lock()
+	nodeDirty[nodeId]++
+	nodeForceSync[nodeId]++
+	nodeDirtyMu.Unlock()
+}
+
+func snapshotNodeSyncState(nodeId int) (uint64, uint64) {
+	nodeDirtyMu.Lock()
+	defer nodeDirtyMu.Unlock()
+	return nodeDirty[nodeId], nodeForceSync[nodeId]
 }
 
 func clearNodeDirty(nodeId int) {
 	nodeDirtyMu.Lock()
 	delete(nodeDirty, nodeId)
+	delete(nodeForceSync, nodeId)
+	nodeDirtyMu.Unlock()
+}
+
+func clearNodeSyncStateIfUnchanged(nodeId int, dirtyGen, forceGen uint64) {
+	nodeDirtyMu.Lock()
+	if nodeDirty[nodeId] == dirtyGen {
+		delete(nodeDirty, nodeId)
+	}
+	if nodeForceSync[nodeId] == forceGen {
+		delete(nodeForceSync, nodeId)
+	}
 	nodeDirtyMu.Unlock()
 }
 
 func isNodeDirty(nodeId int) bool {
 	nodeDirtyMu.Lock()
 	defer nodeDirtyMu.Unlock()
-	return nodeDirty[nodeId]
+	return nodeDirty[nodeId] > 0
+}
+
+func isNodeForceSync(nodeId int) bool {
+	nodeDirtyMu.Lock()
+	defer nodeDirtyMu.Unlock()
+	return nodeForceSync[nodeId] > 0
 }
 
 func ResetNodeClientCache(nodeId int) {
@@ -283,6 +323,9 @@ func SyncNode(nodeId int, force bool) error {
 		return stopNodeInternal(n)
 	}
 
+	dirtyGen, forceGen := snapshotNodeSyncState(n.Id)
+	effectiveForce := force || forceGen > 0
+
 	var xs XrayService
 	_, rawCfg, cfgHash, err := xs.GetXrayConfigForNode(n.Id, n)
 	if err != nil {
@@ -302,7 +345,7 @@ func SyncNode(nodeId int, force bool) error {
 	err = doNodeRequest(ctx, n, http.MethodPost, "/api/node/start", node.StartRequest{
 		Config:     rawCfg,
 		ConfigHash: cfgHash,
-		Force:      force,
+		Force:      effectiveForce,
 	}, &startResp)
 	if err != nil {
 		_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
@@ -328,7 +371,7 @@ func SyncNode(nodeId int, force bool) error {
 		return fmt.Errorf("%s", errMsg)
 	}
 
-	clearNodeDirty(n.Id)
+	clearNodeSyncStateIfUnchanged(n.Id, dirtyGen, forceGen)
 	_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
 		"status":         "connected",
 		"status_message": "",
@@ -493,6 +536,22 @@ func PollAllNodes() {
 		}(n)
 	}
 	wg.Wait()
+
+	// Run idle expiry/quota/auto-renew sweep even when local Xray is not running
+	// or remote nodes reported zero new traffic during this interval.
+	LockTrafficPersist()
+	_, needLocalSweep := is.AddTrafficFromSource(nil, nil, false)
+	UnlockTrafficPersist()
+	for _, n := range nodes {
+		if n.Enable && isNodeForceSync(n.Id) {
+			_ = SyncNode(n.Id, false)
+		}
+	}
+	if needLocalSweep && xs.IsXrayRunning() {
+		if err := xs.RestartXray(true); err != nil {
+			xs.SetToNeedRestart()
+		}
+	}
 }
 
 func pollSingleNode(n *model.Node, ns *NodeService, xs *XrayService, is *InboundService, osSvc *OutboundService) {
@@ -511,7 +570,7 @@ func pollSingleNode(n *model.Node, ns *NodeService, xs *XrayService, is *Inbound
 	}
 
 	_, _, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
-	if hashErr == nil && (isNodeDirty(n.Id) || !health.XrayRunning || health.ConfigHash != expectedHash) {
+	if hashErr == nil && (isNodeDirty(n.Id) || isNodeForceSync(n.Id) || !health.XrayRunning || health.ConfigHash != expectedHash) {
 		if syncErr := SyncNode(n.Id, !health.XrayRunning); syncErr != nil {
 			logger.Debugf("pollSingleNode SyncNode(%d) failed: %v", n.Id, syncErr)
 			return
@@ -608,9 +667,14 @@ func pollSingleNode(n *model.Node, ns *NodeService, xs *XrayService, is *Inbound
 		"updated_at":     now,
 	})
 
+	if isNodeForceSync(n.Id) {
+		logger.Infof("Node %d traffic update exhausted or expired clients; forcing node Xray restart...", n.Id)
+		if syncErr := SyncNode(n.Id, false); syncErr != nil {
+			logger.Debugf("pollSingleNode force SyncNode(%d) failed: %v", n.Id, syncErr)
+		}
+	}
 	if needRestart {
-		logger.Infof("Node %d traffic update exhausted or expired clients; synchronizing nodes...", n.Id)
-		SyncAllEnabledNodes(false)
+		logger.Infof("Node %d traffic update also affected local clients; restarting local Xray...", n.Id)
 		if xs.IsXrayRunning() {
 			if err := xs.RestartXray(true); err != nil {
 				xs.SetToNeedRestart()
@@ -628,12 +692,14 @@ type HotSyncSession struct {
 	needLocalRestart bool
 	remoteOps        map[int][]node.HotSyncOp
 	dirtyNodes       map[int]bool
+	forceNodes       map[int]bool
 }
 
 func NewHotSyncSession() *HotSyncSession {
 	return &HotSyncSession{
 		remoteOps:  make(map[int][]node.HotSyncOp),
 		dirtyNodes: make(map[int]bool),
+		forceNodes: make(map[int]bool),
 	}
 }
 
@@ -661,6 +727,12 @@ func (h *HotSyncSession) MarkLocalRestart() {
 func (h *HotSyncSession) MarkNodeDirty(nodeId int) {
 	if nodeId > 0 {
 		h.dirtyNodes[nodeId] = true
+	}
+}
+
+func (h *HotSyncSession) ForceSyncNode(nodeId int) {
+	if nodeId > 0 {
+		h.forceNodes[nodeId] = true
 	}
 }
 
@@ -877,12 +949,16 @@ func BuildNodeClientXrayMap(inbound *model.Inbound, nc *model.NodeClient, flow s
 	}, true
 }
 
-func (h *HotSyncSession) AddNodeClient(inbound *model.Inbound, nc *model.NodeClient, flow string) {
+func (h *HotSyncSession) AddNodeClient(inbound *model.Inbound, nc *model.NodeClient, flow string, dbs ...*gorm.DB) {
 	if inbound == nil || nc == nil {
 		return
 	}
+	checkDB := database.GetDB()
+	if len(dbs) > 0 && dbs[0] != nil {
+		checkDB = dbs[0]
+	}
 	if inbound.NodeId > 0 {
-		if !inbound.Enable {
+		if !inbound.Enable || !isNodeClientEligible(checkDB, nc) {
 			return
 		}
 		userMap, ok := BuildNodeClientXrayMap(inbound, nc, flow)
@@ -917,14 +993,23 @@ func (h *HotSyncSession) Flush() bool {
 		h.xrayApi.Close()
 		h.localAvailable = false
 	}
+	for nodeId := range h.forceNodes {
+		MarkNodeForceSync(nodeId)
+		go func(id int) {
+			_ = SyncNode(id, false)
+		}(nodeId)
+	}
 	for nodeId := range h.dirtyNodes {
+		if h.forceNodes[nodeId] {
+			continue
+		}
 		MarkNodeDirty(nodeId)
 		go func(id int) {
 			_ = SyncNode(id, false)
 		}(nodeId)
 	}
 	for nodeId, ops := range h.remoteOps {
-		if h.dirtyNodes[nodeId] || len(ops) == 0 {
+		if h.forceNodes[nodeId] || h.dirtyNodes[nodeId] || len(ops) == 0 {
 			continue
 		}
 		go HotSyncNode(nodeId, ops)

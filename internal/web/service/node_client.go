@@ -536,7 +536,11 @@ func (s *NodeClientService) Update(nc *model.NodeClient) (bool, error) {
 			var inbound model.Inbound
 			if err := db.First(&inbound, l.InboundId).Error; err == nil {
 				if !trafficEnable || credsChanged || reDisabled {
-					hs.RemoveUser(&inbound, oldNC.Email)
+					if inbound.NodeId > 0 && (!nc.Enable || !trafficEnable || reDisabled) {
+						hs.ForceSyncNode(inbound.NodeId)
+					} else {
+						hs.RemoveUser(&inbound, oldNC.Email)
+					}
 				}
 				if nc.Enable && trafficEnable {
 					flow := l.Flow
@@ -919,21 +923,16 @@ func updateClientFlowInInboundSettings(inbound *model.Inbound, email, uuid, newF
 	return false
 }
 
-// hotAddUserToInbound dynamically adds a client to a running inbound using Xray's HandlerService API.
-// Returns true if Xray needs to be restarted (e.g. API error or non-API protocol).
-func (s *NodeClientService) hotAddUserToInbound(xrayApi *xray.XrayAPI, inbound *model.Inbound, nc *model.NodeClient, flow string) bool {
-	if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG || inbound.Protocol == "mtproto" || inbound.Protocol == "amneziawg" {
-		return true
-	}
-	if !inbound.Enable || !nc.Enable {
+// isNodeClientEligible checks whether a NodeClient is enabled and within its expiry and quota limits.
+func isNodeClientEligible(db *gorm.DB, nc *model.NodeClient) bool {
+	if nc == nil || !nc.Enable {
 		return false
 	}
 	now := time.Now().Unix() * 1000
 	if nc.ExpiryTime > 0 && nc.ExpiryTime <= now {
 		return false
 	}
-	if nc.TotalGB > 0 {
-		db := database.GetDB()
+	if nc.TotalGB > 0 && db != nil {
 		var totalTraffic struct {
 			Up   int64
 			Down int64
@@ -948,6 +947,101 @@ func (s *NodeClientService) hotAddUserToInbound(xrayApi *xray.XrayAPI, inbound *
 		if (totalTraffic.Up + totalTraffic.Down) >= nc.TotalGB {
 			return false
 		}
+	}
+	return true
+}
+
+// upsertLinkedClientTrafficTx ensures a ClientTraffic row exists for (nc.Email, inboundId)
+// with up/down synced to the client's accumulated usage and enable reflecting nc's active state.
+func (s *NodeClientService) upsertLinkedClientTrafficTx(tx *gorm.DB, nc *model.NodeClient, inboundId int) error {
+	if tx == nil || nc == nil {
+		return nil
+	}
+	var existingTraffics []xray.ClientTraffic
+	q := tx.Where("node_client_id = ?", nc.Id)
+	if nc.Email != "" {
+		q = tx.Where("node_client_id = ? OR LOWER(email) = LOWER(?)", nc.Id, nc.Email)
+	}
+	_ = q.Find(&existingTraffics).Error
+	var maxUp, maxDown int64
+	for _, et := range existingTraffics {
+		if et.Up > maxUp {
+			maxUp = et.Up
+		}
+		if et.Down > maxDown {
+			maxDown = et.Down
+		}
+	}
+
+	now := time.Now().Unix() * 1000
+	shouldEnable := nc.Enable &&
+		!(nc.ExpiryTime > 0 && nc.ExpiryTime <= now) &&
+		!(nc.TotalGB > 0 && (maxUp+maxDown) >= nc.TotalGB)
+
+	ct := &xray.ClientTraffic{}
+	var res *gorm.DB
+	if nc.Email != "" {
+		res = tx.Where("LOWER(email) = LOWER(?) AND inbound_id = ?", nc.Email, inboundId).First(ct)
+	} else {
+		res = tx.Where("node_client_id = ? AND inbound_id = ?", nc.Id, inboundId).First(ct)
+	}
+	if res.Error != nil && res.Error != gorm.ErrRecordNotFound {
+		return fmt.Errorf("querying client traffic for email %s and inbound %d: %w", nc.Email, inboundId, res.Error)
+	}
+
+	if res.Error == gorm.ErrRecordNotFound {
+		nodeClientId := nc.Id
+		ct = &xray.ClientTraffic{
+			InboundId:    inboundId,
+			Email:        nc.Email,
+			Enable:       shouldEnable,
+			Up:           maxUp,
+			Down:         maxDown,
+			Total:        nc.TotalGB,
+			ExpiryTime:   nc.ExpiryTime,
+			Reset:        nc.Reset,
+			NodeClientId: &nodeClientId,
+		}
+		if err := tx.Create(ct).Error; err != nil {
+			return fmt.Errorf("creating client traffic for email %s and inbound %d: %w", nc.Email, inboundId, err)
+		}
+		return nil
+	}
+
+	newUp := ct.Up
+	if maxUp > newUp {
+		newUp = maxUp
+	}
+	newDown := ct.Down
+	if maxDown > newDown {
+		newDown = maxDown
+	}
+	updates := map[string]interface{}{
+		"node_client_id": nc.Id,
+		"total":          nc.TotalGB,
+		"expiry_time":    nc.ExpiryTime,
+		"reset":          nc.Reset,
+		"up":             newUp,
+		"down":           newDown,
+		"enable":         shouldEnable,
+	}
+	if nc.Email != "" {
+		updates["email"] = nc.Email
+	}
+	if err := tx.Model(ct).Updates(updates).Error; err != nil {
+		return fmt.Errorf("updating client traffic for email %s and inbound %d: %w", nc.Email, inboundId, err)
+	}
+	return nil
+}
+
+// hotAddUserToInbound dynamically adds a client to a running inbound using Xray's HandlerService API.
+// Returns true if Xray needs to be restarted (e.g. API error or non-API protocol).
+func (s *NodeClientService) hotAddUserToInbound(xrayApi *xray.XrayAPI, inbound *model.Inbound, nc *model.NodeClient, flow string) bool {
+	if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG || inbound.Protocol == "mtproto" || inbound.Protocol == "amneziawg" {
+		return true
+	}
+	if !inbound.Enable || !isNodeClientEligible(database.GetDB(), nc) {
+		return false
 	}
 
 	cipher := ""
@@ -1244,52 +1338,10 @@ func (s *NodeClientService) AddLink(nodeClientId, inboundId int, flow string) (b
 		_ = tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).Update("settings", inbound.Settings).Error
 	}
 
-	// 6. Upsert the ClientTraffic row.
-	ct := &xray.ClientTraffic{}
-	result := tx.Where("email = ? AND inbound_id = ?", nc.Email, inboundId).First(ct)
-	if result.Error != nil && result.Error != gorm.ErrRecordNotFound {
+	// 6. Upsert the ClientTraffic row with synchronized usage and active state.
+	if err := s.upsertLinkedClientTrafficTx(tx, nc, inboundId); err != nil {
 		tx.Rollback()
-		return false, fmt.Errorf("querying client traffic for email %s and inbound %d: %w", nc.Email, inboundId, result.Error)
-	}
-
-	if result.Error == gorm.ErrRecordNotFound {
-		var existingTraffics []xray.ClientTraffic
-		_ = tx.Where("node_client_id = ? OR LOWER(email) = LOWER(?)", nodeClientId, nc.Email).Find(&existingTraffics).Error
-		var maxUp, maxDown int64
-		for _, et := range existingTraffics {
-			if et.Up > maxUp {
-				maxUp = et.Up
-			}
-			if et.Down > maxDown {
-				maxDown = et.Down
-			}
-		}
-
-		ct = &xray.ClientTraffic{
-			InboundId:    inboundId,
-			Email:        nc.Email,
-			Enable:       true,
-			Up:           maxUp,
-			Down:         maxDown,
-			Total:        nc.TotalGB,
-			ExpiryTime:   nc.ExpiryTime,
-			Reset:        nc.Reset,
-			NodeClientId: &nodeClientId,
-		}
-		if err := tx.Create(ct).Error; err != nil {
-			tx.Rollback()
-			return false, fmt.Errorf("creating client traffic for email %s and inbound %d: %w", nc.Email, inboundId, err)
-		}
-	} else {
-		if err := tx.Model(ct).Updates(map[string]interface{}{
-			"node_client_id": nodeClientId,
-			"total":          nc.TotalGB,
-			"expiry_time":    nc.ExpiryTime,
-			"reset":          nc.Reset,
-		}).Error; err != nil {
-			tx.Rollback()
-			return false, fmt.Errorf("updating client traffic for email %s and inbound %d: %w", nc.Email, inboundId, err)
-		}
+		return false, err
 	}
 
 	if err := tx.Commit().Error; err != nil {
@@ -1688,6 +1740,17 @@ func (s *NodeClientService) DisableExhausted(txs ...*gorm.DB) (bool, error) {
 	if len(txs) > 0 && txs[0] != nil {
 		db = txs[0]
 	}
+	return s.disableExhaustedWithSession(db, nil)
+}
+
+func (s *NodeClientService) disableExhaustedWithSession(db *gorm.DB, callerHS *HotSyncSession, preDisabled ...map[int]bool) (bool, error) {
+	if db == nil {
+		db = database.GetDB()
+	}
+	var preDisabledNCIds map[int]bool
+	if len(preDisabled) > 0 {
+		preDisabledNCIds = preDisabled[0]
+	}
 
 	// Get all enabled NodeClients
 	var nodeClients []*model.NodeClient
@@ -1695,25 +1758,26 @@ func (s *NodeClientService) DisableExhausted(txs ...*gorm.DB) (bool, error) {
 		return false, err
 	}
 
-	if len(nodeClients) == 0 {
+	if len(nodeClients) == 0 && len(preDisabledNCIds) == 0 {
 		return false, nil
 	}
 
 	now := time.Now().Unix() * 1000
-	var idsToDisable []int
 	var clientsToDisable []*model.NodeClient
+	ncByID := make(map[int]*model.NodeClient, len(nodeClients))
 
 	for _, nc := range nodeClients {
-		shouldDisable := false
+		ncByID[nc.Id] = nc
+		shouldDisable := preDisabledNCIds[nc.Id]
 
 		// Check expiry
-		if nc.ExpiryTime > 0 && nc.ExpiryTime <= now {
+		if !shouldDisable && nc.ExpiryTime > 0 && nc.ExpiryTime <= now {
 			shouldDisable = true
 		}
 
 		// Check traffic quota
 		if !shouldDisable && nc.TotalGB > 0 {
-			aggregated, err := s.GetAggregatedTraffic(nc.Id, txs...)
+			aggregated, err := s.GetAggregatedTraffic(nc.Id, db)
 			if err != nil {
 				logger.Warningf("Failed to get aggregated traffic for NodeClient %d: %v", nc.Id, err)
 				continue
@@ -1725,12 +1789,21 @@ func (s *NodeClientService) DisableExhausted(txs ...*gorm.DB) (bool, error) {
 		}
 
 		if shouldDisable {
-			idsToDisable = append(idsToDisable, nc.Id)
 			clientsToDisable = append(clientsToDisable, nc)
 		}
 	}
 
-	if len(idsToDisable) == 0 {
+	for ncId := range preDisabledNCIds {
+		if _, seen := ncByID[ncId]; !seen {
+			var extraNC model.NodeClient
+			if err := db.First(&extraNC, ncId).Error; err == nil {
+				ncByID[extraNC.Id] = &extraNC
+				clientsToDisable = append(clientsToDisable, &extraNC)
+			}
+		}
+	}
+
+	if len(clientsToDisable) == 0 {
 		return false, nil
 	}
 
@@ -1738,29 +1811,34 @@ func (s *NodeClientService) DisableExhausted(txs ...*gorm.DB) (bool, error) {
 	// We do NOT update node_clients.enable to false, because the switch represents manual deactivation;
 	// exhausted/expired clients are disconnected at the network/core level while keeping the switch on.
 	//
-	// We must track which node clients actually had rows newly disabled so that we only trigger the
-	// Xray hot-reload once. Without this guard the hot-reload (and its log spam) would fire every
-	// second because the NodeClient's own enable flag is intentionally never cleared.
+	// Track which node clients actually had rows newly disabled (or pre-disabled in this transaction)
+	// so restarts/reloads only fire once per transition.
 	newlyDisabledIDs := make(map[int]bool)
-	for _, id := range idsToDisable {
-		var count int64
-		if err := db.Model(&xray.ClientTraffic{}).Where("node_client_id = ? AND enable = ?", id, true).Count(&count).Error; err == nil && count > 0 {
-			newlyDisabledIDs[id] = true
+	for _, nc := range clientsToDisable {
+		q := db.Model(&xray.ClientTraffic{})
+		if nc.Email != "" {
+			q = q.Where("(node_client_id = ? OR LOWER(email) = LOWER(?)) AND enable = ?", nc.Id, nc.Email, true)
+		} else {
+			q = q.Where("node_client_id = ? AND enable = ?", nc.Id, true)
+		}
+		res := q.Update("enable", false)
+		if res.Error != nil {
+			return false, res.Error
+		}
+		if res.RowsAffected > 0 || preDisabledNCIds[nc.Id] {
+			newlyDisabledIDs[nc.Id] = true
 		}
 	}
 
-	res := db.Model(&xray.ClientTraffic{}).Where("node_client_id IN ? AND enable = ?", idsToDisable, true).Update("enable", false)
-	if res.Error != nil {
-		return false, res.Error
-	}
-
-
-	// Dynamically remove exhausted users from running inbounds (local or remote) via API.
-	// Only act on clients that actually had rows newly disabled this iteration.
+	// Disconnect exhausted/expired users from running inbounds (local restart/hot-reload or remote forced sync).
 	hasLocalChange := false
 	if len(newlyDisabledIDs) > 0 {
-		logger.Debugf("Disabled %d exhausted node client traffic rows", res.RowsAffected)
-		hs := NewHotSyncSession()
+		hs := callerHS
+		ownHS := false
+		if hs == nil {
+			hs = NewHotSyncSession()
+			ownHS = true
+		}
 		inboundService := InboundService{}
 		for _, nc := range clientsToDisable {
 			if !newlyDisabledIDs[nc.Id] {
@@ -1771,26 +1849,31 @@ func (s *NodeClientService) DisableExhausted(txs ...*gorm.DB) (bool, error) {
 			} else {
 				logger.Debugf("NodeClient %d (%s) traffic exhausted, removing from active inbounds", nc.Id, nc.Email)
 			}
-			links, _ := s.GetLinks(nc.Id)
+			var links []*model.NodeClientLink
+			_ = db.Where("node_client_id = ?", nc.Id).Find(&links).Error
 			for _, l := range links {
 				var inbound model.Inbound
 				if err := db.First(&inbound, l.InboundId).Error; err == nil {
 					if inbound.NodeId == 0 {
 						hasLocalChange = true
-					}
-					hs.RemoveUser(&inbound, nc.Email)
-					if inbound.NodeId == 0 {
-						inboundService.HotReloadInboundByTag(inbound.Tag, db)
+						hs.RemoveUser(&inbound, nc.Email)
+						if ownHS {
+							_ = inboundService.HotReloadInboundByTag(inbound.Tag, db)
+						}
+					} else {
+						hs.ForceSyncNode(inbound.NodeId)
 					}
 				}
 			}
 		}
-		if hs.Flush() && hasLocalChange {
-			isNeedXrayRestart.Store(true)
+		if ownHS {
+			if hs.Flush() && hasLocalChange {
+				isNeedXrayRestart.Store(true)
+			}
 		}
 	}
 
-	return hasLocalChange && res.RowsAffected > 0, nil
+	return hasLocalChange, nil
 }
 
 // AutoRenew processes all enabled NodeClients with Reset > 0. For each client whose
@@ -1802,6 +1885,13 @@ func (s *NodeClientService) AutoRenew(txs ...*gorm.DB) error {
 	db := database.GetDB()
 	if len(txs) > 0 && txs[0] != nil {
 		db = txs[0]
+	}
+	return s.autoRenewWithSession(db, nil)
+}
+
+func (s *NodeClientService) autoRenewWithSession(db *gorm.DB, callerHS *HotSyncSession) error {
+	if db == nil {
+		db = database.GetDB()
 	}
 	now := time.Now().Unix() * 1000
 
@@ -1822,6 +1912,13 @@ func (s *NodeClientService) AutoRenew(txs ...*gorm.DB) error {
 			tx.Rollback()
 		}
 	}()
+
+	type renewedEntry struct {
+		inbound model.Inbound
+		nc      model.NodeClient
+		flow    string
+	}
+	var renewed []renewedEntry
 
 	for _, nc := range nodeClients {
 		// Advance ExpiryTime by the reset interval until it's in the future
@@ -1846,7 +1943,8 @@ func (s *NodeClientService) AutoRenew(txs ...*gorm.DB) error {
 		}
 
 		// Also update settings JSON for linked inbounds so the new expiry is reflected everywhere
-		links, _ := s.GetLinks(nc.Id)
+		var links []*model.NodeClientLink
+		_ = tx.Where("node_client_id = ?", nc.Id).Find(&links).Error
 		for _, l := range links {
 			var inbound model.Inbound
 			if err := tx.First(&inbound, l.InboundId).Error; err == nil {
@@ -1860,6 +1958,11 @@ func (s *NodeClientService) AutoRenew(txs ...*gorm.DB) error {
 				ncWithNewExpiry.Enable = true
 				addClientToInboundSettings(&inbound, &ncWithNewExpiry, flow)
 				_ = tx.Model(&model.Inbound{}).Where("id = ?", inbound.Id).Update("settings", inbound.Settings).Error
+				renewed = append(renewed, renewedEntry{
+					inbound: inbound,
+					nc:      ncWithNewExpiry,
+					flow:    flow,
+				})
 			}
 		}
 
@@ -1868,6 +1971,21 @@ func (s *NodeClientService) AutoRenew(txs ...*gorm.DB) error {
 
 	if err := tx.Commit().Error; err != nil {
 		return err
+	}
+
+	if len(renewed) > 0 {
+		hs := callerHS
+		ownHS := false
+		if hs == nil {
+			hs = NewHotSyncSession()
+			ownHS = true
+		}
+		for i := range renewed {
+			hs.AddNodeClient(&renewed[i].inbound, &renewed[i].nc, renewed[i].flow, tx)
+		}
+		if ownHS {
+			_ = hs.Flush()
+		}
 	}
 
 	logger.Debugf("AutoRenewed %d node clients", len(nodeClients))
@@ -1996,12 +2114,15 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 		LimitIP        int
 		TgID           int64
 		Enable         bool
+		CTEnable       *bool `gorm:"column:ct_enable"`
 		Reset          int
 		Comment        string
 	}
 	if db == nil {
 		return existingClients, nil
 	}
+	// Fetch ALL links for inboundId regardless of enable/exhausted state so blocked NodeClients
+	// are still registered in seenEmails/seenIDs and never resurrected from existingClients (Loop 2).
 	var rows []linkWithNC
 	err := db.Table("node_client_links").
 		Select(`
@@ -2027,11 +2148,12 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 			node_clients.limit_ip,
 			node_clients.tg_id,
 			node_clients.enable,
+			client_traffics.enable AS ct_enable,
 			node_clients.reset,
 			node_clients.comment`).
 		Joins("JOIN node_clients ON node_clients.id = node_client_links.node_client_id").
 		Joins("LEFT JOIN client_traffics ON client_traffics.node_client_id = node_clients.id AND client_traffics.inbound_id = node_client_links.inbound_id").
-		Where("node_client_links.inbound_id = ? AND node_clients.enable = ? AND (client_traffics.enable IS NULL OR client_traffics.enable = ?)", inboundId, true, true).
+		Where("node_client_links.inbound_id = ?", inboundId).
 		Order("node_clients.id ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -2050,14 +2172,33 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 	seenIDs := make(map[string]struct{}, len(existingClients)+len(rows))
 
 	now := time.Now().Unix() * 1000
-	// 1. Add all active node clients first (NodeClient is primary source of truth)
+	// 1. Evaluate all linked node clients first (NodeClient is primary source of truth).
+	// Register seen keys BEFORE filtering so disabled/expired/exhausted linked clients are not
+	// re-added from inbound settings in step 2.
 	for _, row := range rows {
+		rowEmailKey := strings.ToLower(strings.TrimSpace(row.Email))
+		rowIDKey := strings.ToLower(strings.TrimSpace(row.UUID))
+		rowPubKey := strings.ToLower(strings.TrimSpace(row.PublicKey))
+		if rowEmailKey != "" {
+			seenEmails[rowEmailKey] = struct{}{}
+		}
+		if rowIDKey != "" {
+			seenIDs[rowIDKey] = struct{}{}
+		}
+		if rowPubKey != "" {
+			seenIDs[rowPubKey] = struct{}{}
+		}
+
+		if !row.Enable || (row.CTEnable != nil && !*row.CTEnable) {
+			continue
+		}
+
 		// Skip expired node clients
 		if row.ExpiryTime > 0 && row.ExpiryTime <= now {
 			continue
 		}
 
-		// Skip traffic-exhausted node clients
+		// Skip traffic-exhausted node clients across all linked/matching traffic rows
 		if row.TotalGB > 0 {
 			var totalTraffic struct {
 				Up   int64
@@ -2065,7 +2206,7 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 			}
 			err := db.Table("client_traffics").
 				Select("COALESCE(MAX(up), 0) as up, COALESCE(MAX(down), 0) as down").
-				Where("node_client_id = ? OR email = ?", row.ClientID, row.Email).
+				Where("node_client_id = ? OR LOWER(email) = LOWER(?)", row.ClientID, row.Email).
 				Scan(&totalTraffic).Error
 			if err == nil && (totalTraffic.Up+totalTraffic.Down) >= row.TotalGB {
 				continue
@@ -2099,7 +2240,7 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 		}
 		link := model.NodeClientLink{Flow: row.LinkFlow}
 		client := s.synthesiseClient(&nc, &link)
-		if ec, found := existingByEmail[strings.ToLower(strings.TrimSpace(client.Email))]; found {
+		if ec, found := existingByEmail[rowEmailKey]; found {
 			if len(client.AllowedIPs) == 0 && len(ec.AllowedIPs) > 0 {
 				client.AllowedIPs = ec.AllowedIPs
 			}
@@ -2119,21 +2260,29 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 			}
 		}
 
-		emailKey := strings.ToLower(strings.TrimSpace(client.Email))
-		idKey := strings.ToLower(strings.TrimSpace(client.ID))
-		if emailKey != "" {
-			if _, ok := seenEmails[emailKey]; ok {
-				continue
-			}
-			seenEmails[emailKey] = struct{}{}
-		}
-		if idKey != "" {
-			if _, ok := seenIDs[idKey]; ok {
-				continue
-			}
-			seenIDs[idKey] = struct{}{}
-		}
 		merged = append(merged, client)
+	}
+
+	// Batch check remaining existingClients against node_clients so unlinked/stale settings entries
+	// for a disabled/expired/exhausted NodeClient are also excluded cleanly.
+	var remainingEmails []string
+	for _, c := range existingClients {
+		if emailKey := strings.ToLower(strings.TrimSpace(c.Email)); emailKey != "" {
+			if _, ok := seenEmails[emailKey]; !ok {
+				remainingEmails = append(remainingEmails, emailKey)
+			}
+		}
+	}
+	blockedNodeClientEmails := make(map[string]bool)
+	if len(remainingEmails) > 0 {
+		var matchedNCs []model.NodeClient
+		if db.Where("LOWER(email) IN ?", remainingEmails).Find(&matchedNCs).Error == nil {
+			for i := range matchedNCs {
+				if !isNodeClientEligible(db, &matchedNCs[i]) {
+					blockedNodeClientEmails[strings.ToLower(strings.TrimSpace(matchedNCs[i].Email))] = true
+				}
+			}
+		}
 	}
 
 	// 2. Add existingClients from settings JSON that are not already covered by node clients
@@ -2142,6 +2291,9 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 		idKey := strings.ToLower(strings.TrimSpace(c.ID))
 		if emailKey != "" {
 			if _, ok := seenEmails[emailKey]; ok {
+				continue
+			}
+			if blockedNodeClientEmails[emailKey] {
 				continue
 			}
 		}
@@ -2262,28 +2414,9 @@ func (s *NodeClientService) SetLinks(nodeClientId int, links []NodeClientLinkInp
 				}
 			}
 
-			var ct xray.ClientTraffic
-			res := tx.Where("LOWER(email) = LOWER(?) AND inbound_id = ?", nc.Email, l.InboundId).First(&ct)
-			if res.Error == gorm.ErrRecordNotFound {
-				ct = xray.ClientTraffic{
-					InboundId:    l.InboundId,
-					Email:        nc.Email,
-					Enable:       true,
-					Up:           0,
-					Down:         0,
-					Total:        nc.TotalGB,
-					ExpiryTime:   nc.ExpiryTime,
-					Reset:        nc.Reset,
-					NodeClientId: &nodeClientId,
-				}
-				_ = tx.Create(&ct).Error
-			} else if res.Error == nil {
-				_ = tx.Model(&ct).Updates(map[string]interface{}{
-					"node_client_id": nodeClientId,
-					"total":          nc.TotalGB,
-					"expiry_time":    nc.ExpiryTime,
-					"reset":          nc.Reset,
-				}).Error
+			if err := s.upsertLinkedClientTrafficTx(tx, nc, l.InboundId); err != nil {
+				tx.Rollback()
+				return false, err
 			}
 		} else if err == nil {
 			if existing.Flow != l.Flow {
@@ -2519,40 +2652,9 @@ func (s *NodeClientService) BulkSetLinks(clientIds []int, inboundIds []int, acti
 					}
 				}
 
-				var ct xray.ClientTraffic
-				res := tx.Where("LOWER(email) = LOWER(?) AND inbound_id = ?", nc.Email, l.InboundId).First(&ct)
-				if res.Error == gorm.ErrRecordNotFound {
-					var existingTraffics []xray.ClientTraffic
-					_ = tx.Where("node_client_id = ? OR LOWER(email) = LOWER(?)", nc.Id, nc.Email).Find(&existingTraffics).Error
-					var maxUp, maxDown int64
-					for _, et := range existingTraffics {
-						if et.Up > maxUp {
-							maxUp = et.Up
-						}
-						if et.Down > maxDown {
-							maxDown = et.Down
-						}
-					}
-
-					ct = xray.ClientTraffic{
-						InboundId:    l.InboundId,
-						Email:        nc.Email,
-						Enable:       true,
-						Up:           maxUp,
-						Down:         maxDown,
-						Total:        nc.TotalGB,
-						ExpiryTime:   nc.ExpiryTime,
-						Reset:        nc.Reset,
-						NodeClientId: &nc.Id,
-					}
-					_ = tx.Create(&ct).Error
-				} else if res.Error == nil {
-					_ = tx.Model(&ct).Updates(map[string]interface{}{
-						"node_client_id": nc.Id,
-						"total":          nc.TotalGB,
-						"expiry_time":    nc.ExpiryTime,
-						"reset":          nc.Reset,
-					}).Error
+				if err := s.upsertLinkedClientTrafficTx(tx, nc, l.InboundId); err != nil {
+					tx.Rollback()
+					return false, err
 				}
 
 				hotSyncItems = append(hotSyncItems, hotSyncAction{

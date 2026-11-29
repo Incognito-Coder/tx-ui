@@ -41,6 +41,5 @@ func (j *XrayTrafficJob) Run() {
 			logger.Error("Failed to restart Xray immediately:", err)
 			j.xrayService.SetToNeedRestart()
 		}
-		go service.SyncAllEnabledNodes(false)
 	}
 }
