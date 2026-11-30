@@ -2359,6 +2359,179 @@ func (s *NodeClientService) MergeIntoInboundConfig(inboundId int, existingClient
 	return merged, nil
 }
 
+// MergeAllForSubscription is like MergeIntoInboundConfig but includes ALL
+// linked node clients regardless of enable, exhaustion or expiry state.
+// Use this for subscription link generation where the client list must be
+// complete so the subscription page can still render (showing "inactive" etc).
+func (s *NodeClientService) MergeAllForSubscription(inboundId int, existingClients []model.Client) ([]model.Client, error) {
+	db := database.GetDB()
+
+	type linkWithNC struct {
+		LinkFlow       string `gorm:"column:link_flow"`
+		ClientID       int    `gorm:"column:client_id"`
+		Email          string
+		SubID          string
+		UUID           string
+		Password       string
+		SSPassword     string `gorm:"column:ss_password"`
+		MasquePass     string `gorm:"column:masque_pass"`
+		Auth           string
+		Security       string
+		ClientFlow     string `gorm:"column:client_flow"`
+		Secret         string `gorm:"column:secret"`
+		AdTag          string `gorm:"column:ad_tag"`
+		PreSharedKey   string `gorm:"column:pre_shared_key"`
+		ForwardedPorts string `gorm:"column:forwarded_ports"`
+		PublicKey      string `gorm:"column:public_key"`
+		PrivateKey     string `gorm:"column:private_key"`
+		TotalGB        int64
+		ExpiryTime     int64
+		LimitIP        int
+		TgID           int64
+		Enable         bool
+		Reset          int
+		Comment        string
+	}
+	if db == nil {
+		return existingClients, nil
+	}
+	var rows []linkWithNC
+	err := db.Table("node_client_links").
+		Select(`
+			node_client_links.flow AS link_flow,
+			node_clients.id AS client_id,
+			node_clients.email,
+			node_clients.sub_id,
+			node_clients.uuid,
+			node_clients.password,
+			node_clients.ss_password,
+			node_clients.masque_pass,
+			node_clients.auth,
+			node_clients.security,
+			node_clients.flow AS client_flow,
+			node_clients.secret,
+			node_clients.ad_tag,
+			node_clients.pre_shared_key,
+			node_clients.forwarded_ports,
+			node_clients.public_key,
+			node_clients.private_key,
+			node_clients.total_gb,
+			node_clients.expiry_time,
+			node_clients.limit_ip,
+			node_clients.tg_id,
+			node_clients.enable,
+			node_clients.reset,
+			node_clients.comment`).
+		Joins("JOIN node_clients ON node_clients.id = node_client_links.node_client_id").
+		Where("node_client_links.inbound_id = ?", inboundId).
+		Order("node_clients.id ASC").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("fetching node client links for inbound %d: %w", inboundId, err)
+	}
+
+	existingByEmail := make(map[string]model.Client, len(existingClients))
+	for _, c := range existingClients {
+		if c.Email != "" {
+			existingByEmail[strings.ToLower(strings.TrimSpace(c.Email))] = c
+		}
+	}
+
+	merged := make([]model.Client, 0, len(existingClients)+len(rows))
+	seenEmails := make(map[string]struct{}, len(existingClients)+len(rows))
+	seenIDs := make(map[string]struct{}, len(existingClients)+len(rows))
+
+	// Include ALL linked node clients (no filtering on enable/expiry/quota).
+	for _, row := range rows {
+		rowEmailKey := strings.ToLower(strings.TrimSpace(row.Email))
+		rowIDKey := strings.ToLower(strings.TrimSpace(row.UUID))
+		rowPubKey := strings.ToLower(strings.TrimSpace(row.PublicKey))
+		if rowEmailKey != "" {
+			seenEmails[rowEmailKey] = struct{}{}
+		}
+		if rowIDKey != "" {
+			seenIDs[rowIDKey] = struct{}{}
+		}
+		if rowPubKey != "" {
+			seenIDs[rowPubKey] = struct{}{}
+		}
+
+		nc := model.NodeClient{
+			Id:             row.ClientID,
+			Email:          row.Email,
+			SubID:          row.SubID,
+			UUID:           row.UUID,
+			Password:       row.Password,
+			SSPassword:     row.SSPassword,
+			MasquePass:     row.MasquePass,
+			Auth:           row.Auth,
+			Security:       row.Security,
+			Flow:           row.ClientFlow,
+			Secret:         row.Secret,
+			AdTag:          row.AdTag,
+			PreSharedKey:   row.PreSharedKey,
+			ForwardedPorts: row.ForwardedPorts,
+			PublicKey:      row.PublicKey,
+			PrivateKey:     row.PrivateKey,
+			TotalGB:        row.TotalGB,
+			ExpiryTime:     row.ExpiryTime,
+			LimitIP:        row.LimitIP,
+			TgID:           row.TgID,
+			Enable:         row.Enable,
+			Reset:          row.Reset,
+			Comment:        row.Comment,
+		}
+		link := model.NodeClientLink{Flow: row.LinkFlow}
+		client := s.synthesiseClient(&nc, &link)
+		if ec, found := existingByEmail[rowEmailKey]; found {
+			if len(client.AllowedIPs) == 0 && len(ec.AllowedIPs) > 0 {
+				client.AllowedIPs = ec.AllowedIPs
+			}
+			if client.PublicKey == "" && ec.PublicKey != "" {
+				client.PublicKey = ec.PublicKey
+			}
+			if client.PrivateKey == "" && ec.PrivateKey != "" {
+				client.PrivateKey = ec.PrivateKey
+			}
+			if (client.Psk == "" || client.PreSharedKey == "") && (ec.Psk != "" || ec.PreSharedKey != "") {
+				psk := ec.Psk
+				if psk == "" {
+					psk = ec.PreSharedKey
+				}
+				client.Psk = psk
+				client.PreSharedKey = psk
+			}
+		}
+
+		merged = append(merged, client)
+	}
+
+	// Add existingClients from settings JSON that are not already covered by node clients
+	for _, c := range existingClients {
+		emailKey := strings.ToLower(strings.TrimSpace(c.Email))
+		idKey := strings.ToLower(strings.TrimSpace(c.ID))
+		if emailKey != "" {
+			if _, ok := seenEmails[emailKey]; ok {
+				continue
+			}
+		}
+		if idKey != "" {
+			if _, ok := seenIDs[idKey]; ok {
+				continue
+			}
+		}
+		if emailKey != "" {
+			seenEmails[emailKey] = struct{}{}
+		}
+		if idKey != "" {
+			seenIDs[idKey] = struct{}{}
+		}
+		merged = append(merged, c)
+	}
+
+	return merged, nil
+}
+
 // ---------------------------------------------------------------------------
 // Extended Client Operations
 // ---------------------------------------------------------------------------

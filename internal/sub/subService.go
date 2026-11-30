@@ -471,15 +471,17 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 
 // getClients returns the inbound's own clients merged with clients synthesised
 // from node clients linked to this inbound, so subscription links can be
-// generated for node clients as well.
+// generated for node clients as well.  Unlike MergeIntoInboundConfig this
+// uses MergeAllForSubscription which includes disabled/exhausted/expired
+// clients — the subscription page still needs to render for them.
 func (s *SubService) getClients(inbound *model.Inbound) ([]model.Client, error) {
 	clients, err := s.inboundService.GetClients(inbound)
 	if err != nil {
 		return nil, err
 	}
-	merged, err := s.nodeClientService.MergeIntoInboundConfig(inbound.Id, clients)
+	merged, err := s.nodeClientService.MergeAllForSubscription(inbound.Id, clients)
 	if err != nil {
-		logger.Warningf("SubService - getClients: MergeIntoInboundConfig failed for inbound %d: %v", inbound.Id, err)
+		logger.Warningf("SubService - getClients: MergeAllForSubscription failed for inbound %d: %v", inbound.Id, err)
 		return clients, nil
 	}
 	return merged, nil
