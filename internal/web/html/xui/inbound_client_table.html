@@ -1,14 +1,13 @@
 {{ define "client_table" }}
 <template slot="actions" slot-scope="text, client, index">
-    <a-tooltip>
+    <a-tooltip v-if="app.userCaps.canViewLinks && record.hasLink()">
         <template slot="title">{{ i18n "qrCode" }}</template>
-        <a-icon @click="showQrcode(record.id,client);" class="normal-icon" style="font-size: 24px;" type="qrcode"
-                v-if="record.hasLink()"></a-icon>
+        <a-icon @click="showQrcode(record.id,client);" class="normal-icon" style="font-size: 24px;" type="qrcode"></a-icon>
     </a-tooltip>
     <a-tooltip>
         <template slot="title">{{ i18n "pages.client.edit" }}</template>
-        <a-icon @click="openEditClient(record.id,client);" :class="currentUser.isViewer ? 'normal-icon disabled-icon' : 'normal-icon'"
-                :style="currentUser.isViewer ? 'font-size: 24px; opacity: 0.35; cursor: pointer;' : 'font-size: 24px; cursor: pointer;'"
+        <a-icon @click="openEditClient(record.id,client);" :class="!app.userCaps.canEditClients ? 'normal-icon disabled-icon' : 'normal-icon'"
+                :style="!app.userCaps.canEditClients ? 'font-size: 24px; opacity: 0.35; cursor: not-allowed;' : 'font-size: 24px; cursor: pointer;'"
                 type="edit"></a-icon>
     </a-tooltip>
     <a-tooltip>
@@ -18,7 +17,7 @@
     </a-tooltip>
     <a-tooltip>
         <template slot="title">{{ i18n "pages.inbounds.resetTraffic" }}</template>
-        <template v-if="!currentUser.isViewer && currentUser.canResetTraffic">
+        <template v-if="app.userCaps.canResetTraffic">
             <a-popconfirm :overlay-class-name="themeSwitcher.currentTheme"
                 @confirm="resetClientTraffic(client,record.id,false)"
                 cancel-text='{{ i18n "cancel" }}' ok-text='{{ i18n "reset" }}'
@@ -30,7 +29,7 @@
             </a-popconfirm>
         </template>
         <template v-else>
-            <a-icon @click="resetClientTraffic(client,record.id,false)" class="normal-icon" style="font-size: 24px; opacity: 0.35; cursor: pointer;" type="retweet"
+            <a-icon @click="resetClientTraffic(client,record.id,false)" class="normal-icon" style="font-size: 24px; opacity: 0.35; cursor: not-allowed;" type="retweet"
                     v-if="client.email.length > 0"></a-icon>
         </template>
     </a-tooltip>
@@ -38,7 +37,7 @@
         <template slot="title">
             <span style="color: var(--ui-danger)"> {{ i18n "delete" }}</span>
         </template>
-        <template v-if="!currentUser.isViewer">
+        <template v-if="app.userCaps.canDeleteClients">
             <a-popconfirm :overlay-class-name="themeSwitcher.currentTheme"
                 @confirm="delClient(record.id,client,false)"
                 cancel-text='{{ i18n "cancel" }}' ok-text='{{ i18n "delete" }}' ok-type="danger"
@@ -49,13 +48,13 @@
             </a-popconfirm>
         </template>
         <template v-else>
-            <a-icon @click="delClient(record.id,client,false)" class="delete-icon" style="font-size: 24px; opacity: 0.35; cursor: pointer;" type="delete"
+            <a-icon @click="delClient(record.id,client,false)" class="delete-icon" style="font-size: 24px; opacity: 0.35; cursor: not-allowed;" type="delete"
                     v-if="isRemovable(record.id)"></a-icon>
         </template>
     </a-tooltip>
 </template>
 <template slot="enable" slot-scope="text, client, index">
-    <a-switch :disabled="currentUser.isViewer" @change="switchEnableClient(record.id,client,$event)" v-model="client.enable"></a-switch>
+    <a-switch :disabled="!app.userCaps.canEditClients" @change="switchEnableClient(record.id,client,$event)" v-model="client.enable"></a-switch>
 </template>
 <template slot="online" slot-scope="text, client, index">
     <template v-if="client.enable && isClientOnline(client.email)">
@@ -171,11 +170,11 @@
     <a-dropdown :trigger="['click']">
         <a-icon @click="e => e.preventDefault()" style="font-size: 20px;" type="ellipsis"></a-icon>
         <a-menu :theme="themeSwitcher.currentTheme" slot="overlay">
-            <a-menu-item @click="showQrcode(record.id,client);" v-if="record.hasLink()">
+            <a-menu-item @click="showQrcode(record.id,client);" v-if="app.userCaps.canViewLinks && record.hasLink()">
                 <a-icon style="font-size: 14px;" type="qrcode"></a-icon>
                 {{ i18n "qrCode" }}
             </a-menu-item>
-            <a-menu-item @click="openEditClient(record.id,client);" :disabled="currentUser.isViewer">
+            <a-menu-item @click="openEditClient(record.id,client);" :disabled="!app.userCaps.canEditClients">
                 <a-icon style="font-size: 14px;" type="edit"></a-icon>
                 {{ i18n "pages.client.edit" }}
             </a-menu-item>
@@ -183,16 +182,16 @@
                 <a-icon style="font-size: 14px;" type="info-circle"></a-icon>
                 {{ i18n "info" }}
             </a-menu-item>
-            <a-menu-item @click="resetClientTraffic(client,record.id)" v-if="client.email.length > 0" :disabled="currentUser.isViewer || !currentUser.canResetTraffic">
+            <a-menu-item @click="resetClientTraffic(client,record.id)" v-if="client.email.length > 0" :disabled="!app.userCaps.canResetTraffic">
                 <a-icon style="font-size: 14px;" type="retweet"></a-icon>
                 {{ i18n "pages.inbounds.resetTraffic" }}
             </a-menu-item>
-            <a-menu-item @click="delClient(record.id,client)" v-if="isRemovable(record.id)" :disabled="currentUser.isViewer">
+            <a-menu-item @click="delClient(record.id,client)" v-if="isRemovable(record.id)" :disabled="!app.userCaps.canDeleteClients">
                 <a-icon style="font-size: 14px;" type="delete"></a-icon>
                 <span style="color: var(--ui-danger)"> {{ i18n "delete" }}</span>
             </a-menu-item>
             <a-menu-item>
-                <a-switch :disabled="currentUser.isViewer" @change="switchEnableClient(record.id,client,$event)" size="small"
+                <a-switch :disabled="!app.userCaps.canEditClients" @change="switchEnableClient(record.id,client,$event)" size="small"
                           v-model="client.enable"></a-switch>
                 {{ i18n "enable" }}
             </a-menu-item>

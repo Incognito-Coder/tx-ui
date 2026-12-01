@@ -4,9 +4,12 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 
 	"x-ui/internal/logger"
 )
+
+const maxBufferedLogLines = 300
 
 var (
 	crashRegex = regexp.MustCompile(`(?i)(panic|exception|stack trace|fatal error)`)
@@ -14,11 +17,67 @@ var (
 )
 
 func NewLogWriter() *LogWriter {
-	return &LogWriter{}
+	return &LogWriter{
+		lines: make([]string, 0, 64),
+	}
 }
 
 type LogWriter struct {
+	mu       sync.Mutex
 	lastLine string
+	lines    []string
+}
+
+func (lw *LogWriter) appendLine(line string) {
+	if line == "" {
+		return
+	}
+	lw.mu.Lock()
+	if len(lw.lines) >= maxBufferedLogLines {
+		copy(lw.lines, lw.lines[1:])
+		lw.lines[len(lw.lines)-1] = line
+	} else {
+		lw.lines = append(lw.lines, line)
+	}
+	lw.mu.Unlock()
+}
+
+func (lw *LogWriter) setLastLine(line string) {
+	lw.mu.Lock()
+	lw.lastLine = line
+	lw.mu.Unlock()
+}
+
+// LastLine returns the latest error/diagnostic line captured from Xray output.
+func (lw *LogWriter) LastLine() string {
+	if lw == nil {
+		return ""
+	}
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	return lw.lastLine
+}
+
+// RecentLines returns up to limit recent log lines captured from Xray stdout/stderr.
+func (lw *LogWriter) RecentLines(limit int) []string {
+	if lw == nil {
+		return nil
+	}
+	lw.mu.Lock()
+	defer lw.mu.Unlock()
+	if len(lw.lines) == 0 {
+		return nil
+	}
+	n := len(lw.lines)
+	if limit > 0 && limit < n {
+		start := n - limit
+		out := make([]string, limit)
+		copy(out, lw.lines[start:])
+		return out
+	}
+	out := make([]string, n)
+	copy(out, lw.lines)
+	return out
 }
 
 func (lw *LogWriter) Write(m []byte) (n int, err error) {
@@ -34,7 +93,10 @@ func (lw *LogWriter) Write(m []byte) (n int, err error) {
 	// Check if the message contains a crash
 	if crashRegex.MatchString(message) {
 		logger.Debug("Core crash detected:\n", message)
-		lw.lastLine = message
+		lw.setLastLine(message)
+		for line := range strings.SplitSeq(message, "\n") {
+			lw.appendLine(strings.TrimSpace(line))
+		}
 		err1 := writeCrashReport(m)
 		if err1 != nil {
 			logger.Error("Unable to write crash report:", err1)
@@ -46,6 +108,12 @@ func (lw *LogWriter) Write(m []byte) (n int, err error) {
 	messages := strings.SplitSeq(message, "\n")
 
 	for msg := range messages {
+		msg = strings.TrimSpace(msg)
+		if msg == "" {
+			continue
+		}
+		lw.appendLine(msg)
+
 		matches := logRegex.FindStringSubmatch(msg)
 
 		if len(matches) > 3 {
@@ -58,7 +126,7 @@ func (lw *LogWriter) Write(m []byte) (n int, err error) {
 				if isDebug {
 					logger.Debug("XRAY: " + msgBody)
 				}
-				lw.lastLine = ""
+				lw.setLastLine("")
 				continue
 			}
 
@@ -82,8 +150,8 @@ func (lw *LogWriter) Write(m []byte) (n int, err error) {
 					}
 				}
 			}
-			lw.lastLine = ""
-		} else if msg != "" {
+			lw.setLastLine("")
+		} else {
 			msgLower := strings.ToLower(msg)
 
 			if strings.Contains(msgLower, "tls handshake error") ||
@@ -91,7 +159,7 @@ func (lw *LogWriter) Write(m []byte) (n int, err error) {
 				if isDebug {
 					logger.Debug("XRAY: " + msg)
 				}
-				lw.lastLine = msg
+				lw.setLastLine(msg)
 				continue
 			}
 
@@ -102,7 +170,7 @@ func (lw *LogWriter) Write(m []byte) (n int, err error) {
 					logger.Debug("XRAY: " + msg)
 				}
 			}
-			lw.lastLine = msg
+			lw.setLastLine(msg)
 		}
 	}
 

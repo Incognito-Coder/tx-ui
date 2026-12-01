@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
 	"x-ui/internal/sub"
 	"x-ui/internal/web/global"
@@ -20,6 +21,7 @@ import (
 	"x-ui/internal/web/session"
 
 	"github.com/gin-gonic/gin"
+	"github.com/robfig/cron/v3"
 )
 
 var filenameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-.]+$`)
@@ -48,6 +50,7 @@ func NewServerController(g *gin.RouterGroup) *ServerController {
 	}
 	a.initRouter(g)
 	a.startTask()
+	go a.refreshStatus()
 	return a
 }
 
@@ -126,7 +129,7 @@ func (a *ServerController) getNewmldsa65(c *gin.Context) {
 func (a *ServerController) startTask() {
 	webServer := global.GetWebServer()
 	c := webServer.GetCron()
-	c.AddFunc("@every 5s", func() {
+	statusJob := cron.SkipIfStillRunning(cron.DefaultLogger)(cron.FuncJob(func() {
 		a.statusMu.RLock()
 		lastGetStatusTime := a.lastGetStatusTime
 		a.statusMu.RUnlock()
@@ -135,18 +138,31 @@ func (a *ServerController) startTask() {
 			return
 		}
 		a.refreshStatus()
-	})
+	}))
+	_, _ = c.AddJob("@every 5s", statusJob)
 }
 
 func (a *ServerController) status(c *gin.Context) {
+	a.statusMu.RLock()
+	status := a.lastStatus
+	a.statusMu.RUnlock()
+
+	// Ensure first dashboard load or return from another page after >15s idle gets live data immediately.
+	if status == nil || time.Since(status.T) > 10*time.Second {
+		a.refreshStatus()
+	}
+
 	a.statusMu.Lock()
 	a.lastGetStatusTime = time.Now()
-	status := a.lastStatus
+	status = a.lastStatus
 	a.statusMu.Unlock()
 	jsonObj(c, status, nil)
 }
 
 func (a *ServerController) getXrayMetrics(c *gin.Context) {
+	if requireLoginUser(c) == nil {
+		return
+	}
 	metrics, err := a.serverService.GetXrayMetrics()
 	if err != nil {
 		jsonMsg(c, I18nWeb(c, "pages.xray.metrics.fetchError"), err)
@@ -338,6 +354,9 @@ func (a *ServerController) setTunnel(c *gin.Context) {
 }
 
 func (a *ServerController) getLogs(c *gin.Context) {
+	if requireUserPermission(c, func(u *model.User) bool { return u.HasPermission("logs:read") }, "Permission denied: log read permission required") == nil {
+		return
+	}
 	count := c.Param("count")
 	level := c.PostForm("level")
 	syslog := c.PostForm("syslog")
@@ -346,6 +365,9 @@ func (a *ServerController) getLogs(c *gin.Context) {
 }
 
 func (a *ServerController) getXrayLogs(c *gin.Context) {
+	if requireUserPermission(c, func(u *model.User) bool { return u.HasPermission("logs:read") }, "Permission denied: Xray log read permission required") == nil {
+		return
+	}
 	count := c.Param("count")
 	filter := c.PostForm("filter")
 	showDirect := c.PostForm("showDirect")
@@ -390,6 +412,9 @@ func (a *ServerController) getXrayLogs(c *gin.Context) {
 }
 
 func (a *ServerController) getConfigJson(c *gin.Context) {
+	if requireAdminUser(c) == nil {
+		return
+	}
 	configJson, err := a.serverService.GetConfigJson()
 	if err != nil {
 		jsonMsg(c, "get config.json", err)
@@ -582,6 +607,9 @@ type SubTemplateContentForm struct {
 }
 
 func (a *ServerController) getSubTemplateContent(c *gin.Context) {
+	if requireAdminUser(c) == nil {
+		return
+	}
 	result, err := sub.GetSubTemplateContent()
 	if err != nil {
 		jsonMsg(c, err.Error(), err)
@@ -612,6 +640,9 @@ func (a *ServerController) saveSubTemplateContent(c *gin.Context) {
 }
 
 func (a *ServerController) previewSubTemplate(c *gin.Context) {
+	if requireAdminUser(c) == nil {
+		return
+	}
 	f := &SubTemplateContentForm{}
 	_ = c.ShouldBind(f)
 	htmlOutput, err := sub.PreviewSubTemplate(f.Content)

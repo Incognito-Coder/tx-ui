@@ -231,7 +231,7 @@
                         <div slot="title">
                             <a-row>
                                 <a-col :lg="12" :sm="12" :xs="12">
-                                    <a-button @click="openAddInbound" icon="plus" type="primary" :disabled="currentUser.isViewer">
+                                    <a-button @click="openAddInbound" icon="plus" type="primary" :disabled="!userCaps.canCreateInbounds">
                                         <template v-if="!isMobile">{{ i18n "pages.inbounds.addInbound" }}</template>
                                     </a-button>
                                     <a-dropdown :trigger="['click']">
@@ -241,7 +241,7 @@
                                         </a-button>
                                         <a-menu :theme="themeSwitcher.currentTheme" @click="a => generalActions(a)"
                                                 slot="overlay">
-                                            <a-menu-item key="import" :disabled="currentUser.isViewer">
+                                            <a-menu-item key="import" :disabled="!userCaps.canCreateInbounds">
                                                 <a-icon type="import"></a-icon>
                                                 {{ i18n "pages.inbounds.importInbound" }}
                                             </a-menu-item>
@@ -253,7 +253,7 @@
                                                 <a-icon type="export"></a-icon>
                                                 {{ i18n "pages.inbounds.export" }} - {{ i18n "pages.settings.subSettings" }}
                                             </a-menu-item>
-                                            <a-menu-item key="resetInbounds" :disabled="currentUser.isViewer || !currentUser.canResetTraffic">
+                                            <a-menu-item key="resetInbounds" :disabled="!userCaps.isAdmin">
                                                 <a-icon type="reload"></a-icon>
                                                 {{ i18n "pages.inbounds.resetAllTraffic" }}
                                             </a-menu-item>
@@ -318,7 +318,7 @@
                             <template slot="action" slot-scope="text, dbInbound">
                                 <!-- Reorder controls: move up/down (disabled at boundaries) -->
                                 <span class="inbound-row-actions">
-                                <template v-if="!isMobile">
+                                <template v-if="!isMobile && userCaps.canEditInbounds">
                                     <a-tooltip title='{{ i18n "moveUp" }}'>
                                         <a-icon @click.stop="moveUp(dbInbound.id)" style="margin-right:6px; cursor: pointer;"
                                                 type="arrow-up"
@@ -339,23 +339,23 @@
                                             type="more"></a-icon>
                                     <a-menu :theme="themeSwitcher.currentTheme" @click="a => clickAction(a, dbInbound)"
                                             slot="overlay">
-                                        <a-menu-item key="moveUp" v-if="isMobile && !isFirst(dbInbound.id)">
+                                        <a-menu-item key="moveUp" v-if="isMobile && userCaps.canEditInbounds && !isFirst(dbInbound.id)">
                                             <a-icon type="arrow-up"></a-icon>
                                             {{ i18n "moveUp" }}
                                         </a-menu-item>
-                                        <a-menu-item key="moveDown" v-if="isMobile && !isLast(dbInbound.id)">
+                                        <a-menu-item key="moveDown" v-if="isMobile && userCaps.canEditInbounds && !isLast(dbInbound.id)">
                                             <a-icon type="arrow-down"></a-icon>
                                             {{ i18n "moveDown" }}
                                         </a-menu-item>
-                                        <a-menu-item key="edit" :disabled="currentUser.isViewer">
+                                        <a-menu-item key="edit" :disabled="!userCaps.canEditInbounds">
                                             <a-icon type="edit"></a-icon>
                                             {{ i18n "edit" }}
                                         </a-menu-item>
-                                        <a-menu-item key="addClient" v-if="dbInbound.isMultiUser()" :disabled="currentUser.isViewer">
+                                        <a-menu-item key="addClient" v-if="dbInbound.isMultiUser()" :disabled="!userCaps.canCreateClients">
                                             <a-icon type="user-add"></a-icon>
                                             {{ i18n "pages.client.add" }}
                                         </a-menu-item>
-                                        <a-menu-item key="addBulkClient" v-if="dbInbound.isMultiUser()" :disabled="currentUser.isViewer">
+                                        <a-menu-item key="addBulkClient" v-if="dbInbound.isMultiUser()" :disabled="!userCaps.canCreateClients">
                                             <a-icon type="usergroup-add"></a-icon>
                                             {{ i18n "pages.client.bulk" }}
                                         </a-menu-item>
@@ -364,7 +364,7 @@
                                             {{ i18n "clients" }}
                                         </a-menu-item>
                                         <a-menu-item key="qrcode"
-                                            v-if="(dbInbound.isSS && !dbInbound.toInbound().isSSMultiUser)">
+                                            v-if="(dbInbound.isSS && !dbInbound.toInbound().isSSMultiUser) && userCaps.canViewLinks">
                                             <a-icon type="qrcode"></a-icon>
                                             {{ i18n "qrCode" }}
                                         </a-menu-item>
@@ -372,25 +372,25 @@
                                             <a-icon type="info-circle"></a-icon>
                                             {{ i18n "info" }}
                                         </a-menu-item>
-                                        <a-menu-item key="clipboard">
+                                        <a-menu-item key="clipboard" :disabled="!userCaps.canViewLinks">
                                             <a-icon type="copy"></a-icon>
                                             {{ i18n "pages.inbounds.exportInbound" }}
                                         </a-menu-item>
-                                        <a-menu-item key="resetTraffic" :disabled="currentUser.isViewer || !currentUser.canResetTraffic">
+                                        <a-menu-item key="resetTraffic" :disabled="!userCaps.canResetTraffic">
                                             <a-icon type="retweet"></a-icon>
                                             {{ i18n "pages.inbounds.resetTraffic" }}
                                         </a-menu-item>
-                                        <a-menu-item key="clone" :disabled="currentUser.isViewer">
+                                        <a-menu-item key="clone" :disabled="!userCaps.canCreateInbounds">
                                             <a-icon type="block"></a-icon>
                                             {{ i18n "pages.inbounds.clone" }}
                                         </a-menu-item>
-                                        <a-menu-item key="delete" :disabled="currentUser.isViewer">
+                                        <a-menu-item key="delete" :disabled="!userCaps.canDeleteInbounds">
                       <span style="color: var(--ui-danger)">
                         <a-icon type="delete"></a-icon> {{ i18n "delete" }}
                       </span>
                                         </a-menu-item>
                                         <a-menu-item v-if="isMobile">
-                                            <a-switch @change="switchEnable(dbInbound.id,dbInbound.enable)" size="small"
+                                            <a-switch :disabled="!userCaps.canEditInbounds" @change="switchEnable(dbInbound.id,dbInbound.enable)" size="small"
                                                       v-model="dbInbound.enable"></a-switch>
                                             {{ i18n "pages.inbounds.enable" }}
                                         </a-menu-item>
@@ -444,7 +444,7 @@
                                 </a-popover>
                             </template>
                             <template slot="enable" slot-scope="text, dbInbound">
-                                <a-switch :disabled="currentUser.isViewer" @change="switchEnable(dbInbound.id,dbInbound.enable)"
+                                <a-switch :disabled="!userCaps.canEditInbounds" @change="switchEnable(dbInbound.id,dbInbound.enable)"
                                           v-model="dbInbound.enable"></a-switch>
                             </template>
                             <template slot="node" slot-scope="text, dbInbound">
@@ -755,11 +755,13 @@
             currentUser: {
                 id: {{ if .user }}{{ .user.Id }}{{ else }}0{{ end }},
                 username: '{{ if .user }}{{ .user.Username }}{{ end }}',
-                role: '{{ if .user }}{{ .user.Role }}{{ else }}admin{{ end }}',
-                permissions: '{{ if .user }}{{ .user.Permissions }}{{ else }}*{{ end }}',
-                canResetTraffic: {{ if .user }}{{ if .user.CanResetTraffic }}true{{ else }}false{{ end }}{{ else }}true{{ end }},
-                isAdmin: {{ if .user }}{{ if .user.IsAdmin }}true{{ else }}false{{ end }}{{ else }}true{{ end }},
-                isViewer: {{ if .user }}{{ if eq .user.Role "viewer" }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                role: '{{ if .user }}{{ .user.Role }}{{ else }}viewer{{ end }}',
+                permissions: '{{ if .user }}{{ .user.Permissions }}{{ else }}[]{{ end }}',
+                allowedInbounds: '{{ if .user }}{{ .user.AllowedInbounds }}{{ else }}[]{{ end }}',
+                canResetTraffic: {{ if .user }}{{ if .user.CanResetTraffic }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                canViewLinks: {{ if .user }}{{ if .user.CanViewConfigLinks }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                isAdmin: {{ if .user }}{{ if .user.IsAdmin }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                isViewer: {{ if .user }}{{ if eq .user.Role "viewer" }}true{{ else }}false{{ end }}{{ else }}true{{ end }},
             },
         },
         methods: {
@@ -1083,7 +1085,7 @@
                 }
             },
             openCloneInbound(dbInbound) {
-                if (this.currentUser.isViewer) {
+                if (!this.userCaps.canCreateInbounds) {
                     this.$message.error('{{ i18n "pages.forbidden.inboundDenied" }}');
                     return;
                 }
@@ -1121,7 +1123,7 @@
                 await this.submit('/panel/api/inbounds/add', data, inModal);
             },
             openAddInbound() {
-                if (this.currentUser.isViewer) {
+                if (!this.userCaps.canCreateInbounds) {
                     this.$message.error('{{ i18n "pages.forbidden.inboundDenied" }}');
                     return;
                 }
@@ -1136,7 +1138,7 @@
                 });
             },
             openEditInbound(dbInboundId) {
-                if (this.currentUser.isViewer) {
+                if (!this.userCaps.canEditInbounds) {
                     this.$message.error('{{ i18n "pages.forbidden.inboundDenied" }}');
                     return;
                 }
@@ -1240,7 +1242,7 @@
                 });
             },
             openEditClient(dbInboundId, client) {
-                if (this.currentUser.isViewer) {
+                if (!this.userCaps.canEditClients) {
                     this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                     return;
                 }
@@ -1302,7 +1304,7 @@
                 });
             },
             delInbound(dbInboundId) {
-                if (this.currentUser.isViewer) {
+                if (!this.userCaps.canDeleteInbounds) {
                     this.$message.error('{{ i18n "pages.forbidden.deleteDenied" }}');
                     return;
                 }
@@ -1316,7 +1318,7 @@
                 });
             },
             delClient(dbInboundId, client, confirmation = true) {
-                if (this.currentUser.isViewer) {
+                if (!this.userCaps.canDeleteClients) {
                     this.$message.error('{{ i18n "pages.forbidden.deleteDenied" }}');
                     return;
                 }
@@ -1646,20 +1648,30 @@
                 const dbInbound = this.dbInbounds.find(row => row.id === dbInboundId);
                 txtModal.show('{{ i18n "pages.inbounds.inboundData" }}', JSON.stringify(dbInbound, null, 2));
             },
-            async startDataRefreshLoop() {
-                if (this._dataRefreshLoopRunning) return;
-                this._dataRefreshLoopRunning = true;
-                try {
-                    while (this.isRefreshEnabled) {
-                        try {
-                            if (!document.hidden && !this.refreshing) await this.getDBInbounds();
-                        } catch (e) {
-                            console.error(e);
-                        }
-                        await PromiseUtil.sleep(this.refreshInterval);
+            startDataRefreshLoop() {
+                this.stopDataRefreshLoop();
+                let firstRun = true;
+                const tick = async () => {
+                    if (this._refreshStopped || !this.isRefreshEnabled) return;
+                    const shouldFetch = firstRun || !document.hidden;
+                    firstRun = false;
+                    try {
+                        if (shouldFetch && !this.refreshing) await this.getDBInbounds();
+                    } catch (e) {
+                        console.error(e);
                     }
-                } finally {
-                    this._dataRefreshLoopRunning = false;
+                    if (!this._refreshStopped && this.isRefreshEnabled) {
+                        this._dataRefreshTimer = setTimeout(tick, this.refreshInterval);
+                    }
+                };
+                this._refreshStopped = false;
+                tick();
+            },
+            stopDataRefreshLoop() {
+                this._refreshStopped = true;
+                if (this._dataRefreshTimer) {
+                    clearTimeout(this._dataRefreshTimer);
+                    this._dataRefreshTimer = null;
                 }
             },
             toggleRefresh() {
@@ -1667,6 +1679,8 @@
                 localStorage.setItem("isRefreshEnabled", this.isRefreshEnabled);
                 if (this.isRefreshEnabled) {
                     this.startDataRefreshLoop();
+                } else {
+                    this.stopDataRefreshLoop();
                 }
             },
             setRefreshInterval(val) {
@@ -1675,6 +1689,9 @@
             },
             changeRefreshInterval() {
                 localStorage.setItem("refreshInterval", this.refreshInterval);
+                if (this.isRefreshEnabled) {
+                    this.startDataRefreshLoop();
+                }
             },
             async manualRefresh() {
                 if (!this.refreshing) {
@@ -1760,7 +1777,8 @@
             }, 500)
         },
         mounted() {
-            window.addEventListener('resize', this.onResize);
+            this._onResizeDebounced = debounce(() => this.onResize(), 150);
+            window.addEventListener('resize', this._onResizeDebounced);
             this.onResize();
             this.loading();
             this.getDefaultSettings();
@@ -1772,10 +1790,27 @@
             this.loading(false);
         },
         beforeDestroy() {
-            this.isRefreshEnabled = false;
-            window.removeEventListener('resize', this.onResize);
+            this.stopDataRefreshLoop();
+            if (this._onResizeDebounced) {
+                window.removeEventListener('resize', this._onResizeDebounced);
+            }
         },
         computed: {
+            userCaps() {
+                const u = this.currentUser;
+                const notViewer = !!u && !u.isViewer;
+                return {
+                    isAdmin: !!(u && u.isAdmin),
+                    canResetTraffic: notViewer && !!(u && u.canResetTraffic),
+                    canViewLinks: !!(u && (u.isAdmin || u.isViewer || u.canViewLinks)),
+                    canCreateInbounds: notViewer && XuiPerms.has(u, 'inbounds:create'),
+                    canEditInbounds: notViewer && XuiPerms.has(u, 'inbounds:edit'),
+                    canDeleteInbounds: notViewer && XuiPerms.has(u, 'inbounds:delete'),
+                    canCreateClients: notViewer && XuiPerms.has(u, 'clients:create'),
+                    canEditClients: notViewer && XuiPerms.has(u, 'clients:edit'),
+                    canDeleteClients: notViewer && XuiPerms.has(u, 'clients:delete'),
+                };
+            },
             total() {
                 let down = 0, up = 0;
                 let deactive = [], depleted = [], expiring = [];

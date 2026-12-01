@@ -316,8 +316,19 @@ html[data-theme="ultra-dark"] #sider {
     html.sider-collapsed-init #sider .ant-menu-title-content,
     html.sider-collapsed-init #sider .ant-menu-item>span>b,
     html.sider-collapsed-init #sider .panel-color-picker-title,
-    html.sider-collapsed-init #sider .ant-menu-submenu-title>span>span {
+    html.sider-collapsed-init #sider .ant-menu-submenu-title>span>span,
+    html.sider-collapsed-init #sider .user-account-label,
+    html.sider-collapsed-init #sider .user-account-role {
         display: none !important;
+    }
+
+    html.sider-collapsed-init #sider .user-account-trigger {
+        width: 46px;
+        height: 42px;
+        margin: 0 auto;
+        padding: 0;
+        justify-content: center;
+        border-radius: 10px;
     }
 
     html.sider-collapsed-init #sider .ant-layout-sider-trigger {
@@ -518,6 +529,129 @@ html[data-theme="ultra-dark"] #sider {
     border-top: 1px solid var(--ui-border);
 }
 
+/* Account & Role Trigger inside Sider / Drawer */
+.user-account-bar {
+    width: 100%;
+    margin-bottom: 6px;
+}
+
+.user-account-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+    background: var(--ui-surface-muted, rgba(128, 128, 128, 0.08));
+    border: 1px solid var(--ui-border);
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.user-account-trigger:hover {
+    background: var(--ui-surface-hover, rgba(128, 128, 128, 0.14));
+    border-color: var(--ui-primary);
+}
+
+.user-account-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.user-account-icon {
+    font-size: 14px;
+    color: var(--ui-primary);
+    flex-shrink: 0;
+}
+
+.user-account-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ui-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.user-account-role {
+    margin: 0 !important;
+    font-size: 10px !important;
+    line-height: 16px !important;
+    padding: 0 5px !important;
+    flex-shrink: 0;
+}
+
+.user-account-trigger.is-collapsed,
+#sider.ant-layout-sider-collapsed .user-account-trigger {
+    width: 46px;
+    height: 42px;
+    margin: 0 auto;
+    padding: 0;
+    justify-content: center;
+    border-radius: 10px;
+}
+
+.user-account-trigger.is-collapsed .user-account-icon,
+#sider.ant-layout-sider-collapsed .user-account-icon {
+    font-size: 17px;
+}
+
+/* Lightweight GPU-only page switch effect triggered from sidebar navigation */
+@keyframes panelPageEnter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+#content-layout > .ant-layout-content {
+    animation: panelPageEnter 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+html.panel-page-leaving #content-layout > .ant-layout-content {
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.1s ease, transform 0.1s ease;
+    pointer-events: none;
+}
+
+#panel-nav-progress {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 2px;
+    z-index: 3000;
+    background: linear-gradient(90deg, var(--ui-primary) 0%, #38bdf8 100%);
+    opacity: 0;
+    pointer-events: none;
+    transition: width 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.12s ease;
+}
+
+html.panel-page-leaving #panel-nav-progress {
+    width: 78%;
+    opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #content-layout > .ant-layout-content,
+    html.panel-page-leaving #content-layout > .ant-layout-content {
+        animation: none;
+        transition: none;
+        transform: none;
+    }
+    #panel-nav-progress {
+        display: none;
+    }
+}
+
 #sider-drawer .ant-drawer-body {
     display: flex;
     flex-direction: column;
@@ -544,37 +678,38 @@ html[data-theme="ultra-dark"] #sider {
     box-shadow: none;
 }
 
-/* Shared surfaces & Modern Glassmorphic Cards */
+/* Shared surfaces & Modern Cards (GPU-lightweight without full-table backdrop-filter/scale jitter) */
 #content-layout .ant-card,
 #content-layout .ant-tabs {
     color: var(--ui-text);
     border: 1px solid var(--ui-border) !important;
     border-radius: var(--ui-radius-lg) !important;
     background: #ffffff !important;
-    box-shadow: 0 4px 18px -2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.03) !important;
-    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    box-shadow: 0 2px 12px -2px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03) !important;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
     overflow: hidden;
 }
 
 #content-layout .ant-card-hoverable:hover {
-    transform: translateY(-3px) scale(1.002);
     border-color: var(--ui-primary) !important;
-    box-shadow: 0 8px 24px -4px rgba(37, 99, 235, 0.12), 0 0 0 1px var(--ui-primary) !important;
+    box-shadow: 0 6px 20px -4px rgba(37, 99, 235, 0.12), 0 0 0 1px var(--ui-primary) !important;
+}
+
+.detail-card.ant-card-hoverable:hover,
+.page-stats-card.ant-card-hoverable:hover {
+    transform: translateY(-2px);
 }
 
 .dark #content-layout .ant-card,
 .dark #content-layout .ant-tabs {
-    background: linear-gradient(135deg, rgba(21, 28, 40, 0.85) 0%, rgba(13, 19, 31, 0.9) 100%) !important;
+    background: linear-gradient(135deg, rgba(21, 28, 40, 0.96) 0%, rgba(13, 19, 31, 0.98) 100%) !important;
     border-color: rgba(255, 255, 255, 0.08) !important;
-    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 0 rgba(255, 255, 255, 0.08) !important;
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 6px 24px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 0 rgba(255, 255, 255, 0.06) !important;
 }
 
 .dark #content-layout .ant-card-hoverable:hover {
-    transform: translateY(-3px) scale(1.002);
     border-color: var(--ui-primary) !important;
-    box-shadow: 0 8px 28px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--ui-primary) !important;
+    box-shadow: 0 6px 24px -4px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--ui-primary) !important;
 }
 
 html[data-theme="ultra-dark"] #content-layout .ant-card,
@@ -676,9 +811,8 @@ html[data-theme="ultra-dark"] #content-layout .ant-card-hoverable:hover {
     border-radius: var(--ui-radius) !important;
     background: var(--ui-surface);
     border: 1px solid var(--ui-border);
-    backdrop-filter: blur(10px);
     overflow: hidden;
-    transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .ant-collapse-content {
@@ -2391,35 +2525,31 @@ li.ant-calendar-time-picker-select-option-selected {
     border-radius: var(--ui-radius-sm) !important;
 }
 
-/* Modern Glassmorphic Modals */
+/* Modern Clean Modals (avoid blur compositing stutter on mobile & large lists) */
 .ant-modal-mask {
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    background-color: rgba(0, 0, 0, 0.45);
-    transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    background-color: rgba(0, 0, 0, 0.52);
+    transition: opacity 0.2s ease;
 }
 
 .dark .ant-modal-mask,
 #app.dark ~ .ant-modal-root .ant-modal-mask {
-    background-color: rgba(0, 0, 0, 0.65);
+    background-color: rgba(0, 0, 0, 0.68);
 }
 
 .ant-modal-content {
     overflow: hidden;
     border-radius: var(--ui-radius-lg) !important;
     border: 1px solid var(--ui-border) !important;
-    background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.98) 100%) !important;
-    box-shadow: 0 20px 48px -8px rgba(0, 0, 0, 0.16), 0 4px 16px -2px rgba(0, 0, 0, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.9) !important;
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.99) 0%, rgba(248, 250, 252, 0.99) 100%) !important;
+    box-shadow: 0 18px 42px -8px rgba(0, 0, 0, 0.16), 0 4px 12px -2px rgba(0, 0, 0, 0.08) !important;
+    transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .dark .ant-modal-content,
 #app.dark .ant-modal-content {
-    background: linear-gradient(135deg, rgba(24, 32, 47, 0.95) 0%, rgba(15, 23, 38, 0.98) 100%) !important;
+    background: linear-gradient(135deg, rgba(24, 32, 47, 0.98) 0%, rgba(15, 23, 38, 0.99) 100%) !important;
     border-color: rgba(255, 255, 255, 0.1) !important;
-    box-shadow: 0 24px 64px -8px rgba(0, 0, 0, 0.7), 0 4px 20px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 0 rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 22px 54px -8px rgba(0, 0, 0, 0.7), 0 4px 18px -2px rgba(0, 0, 0, 0.4) !important;
 }
 
 html[data-theme="ultra-dark"] .ant-modal-content {
@@ -3584,7 +3714,7 @@ html[data-theme="ultra-dark"] body.dark {
 
 /* Interactive Button Press Micro-Feedback */
 .ant-btn {
-    transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, opacity 0.18s ease !important;
 }
 
 .ant-btn:active:not([disabled]) {
@@ -3593,8 +3723,7 @@ html[data-theme="ultra-dark"] body.dark {
 
 /* Smooth Table Row Interactions */
 #content-layout .ant-table-tbody > tr {
-    transition: background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-                transform 0.2s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    transition: background-color 0.15s ease !important;
 }
 
 /* Inbound selection grid styling */

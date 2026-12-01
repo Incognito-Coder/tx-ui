@@ -61,8 +61,8 @@
 <a-layout-sider :collapsed="siderDrawer.collapsed" :theme="themeSwitcher.currentTheme"
     @collapse="(collapsed, type) => siderDrawer.setCollapsed(collapsed, type)"
                 breakpoint="md" collapsible id="sider">
-    <div @click="location.href = '{{ .base_path }}panel/'"
-         @keydown.enter="location.href = '{{ .base_path }}panel/'"
+    <div @click="siderDrawer.navigate('{{ .base_path }}panel/')"
+         @keydown.enter="siderDrawer.navigate('{{ .base_path }}panel/')"
          class="panel-brand" role="link" tabindex="0">
         <span class="panel-brand-mark"><a-icon type="thunderbolt"></a-icon></span>
         <span class="panel-brand-copy">
@@ -73,11 +73,12 @@
     <nav aria-label="Primary navigation" class="panel-navigation">
         <a-menu :inline-collapsed="siderDrawer.collapsed" :selected-keys="['{{ .request_uri }}']"
             :theme="themeSwitcher.currentTheme"
-            @click="({key}) => key.startsWith('http') ? window.open(key, '_blank', 'noopener,noreferrer') : location.href = key"
+            @click="({key}) => siderDrawer.navigate(key)"
             mode="inline">
             {{ template "menuItems" . }}
         </a-menu>
         <div class="panel-theme-control">
+            <user-account-bar :collapsed="siderDrawer.collapsed"></user-account-bar>
             <theme-switch :collapsed="siderDrawer.collapsed"></theme-switch>
         </div>
     </nav>
@@ -91,8 +92,8 @@
          slot="handle" tabindex="0">
         <a-icon :type="siderDrawer.visible ? 'close' : 'menu-fold'"></a-icon>
     </div>
-    <div @click="location.href = '{{ .base_path }}panel/'"
-         @keydown.enter="location.href = '{{ .base_path }}panel/'"
+    <div @click="() => { siderDrawer.close(); siderDrawer.navigate('{{ .base_path }}panel/') }"
+         @keydown.enter="() => { siderDrawer.close(); siderDrawer.navigate('{{ .base_path }}panel/') }"
          class="panel-brand" role="link" tabindex="0">
         <span class="panel-brand-mark"><a-icon type="thunderbolt"></a-icon></span>
         <span class="panel-brand-copy">
@@ -102,11 +103,12 @@
     </div>
     <nav aria-label="Primary navigation" class="panel-navigation">
         <a-menu :selected-keys="['{{ .request_uri }}']" :theme="themeSwitcher.currentTheme"
-            @click="({key}) => { siderDrawer.close(); key.startsWith('http') ? window.open(key, '_blank', 'noopener,noreferrer') : location.href = key }"
+            @click="({key}) => { siderDrawer.close(); siderDrawer.navigate(key); }"
             mode="inline">
             {{ template "menuItems" . }}
         </a-menu>
         <div class="panel-theme-control">
+            <user-account-bar :collapsed="false"></user-account-bar>
             <theme-switch></theme-switch>
         </div>
     </nav>
@@ -125,6 +127,11 @@
             this.visible = !this.visible;
         },
         setCollapsed(collapsed, type) {
+            if (type === 'responsive' && !collapsed && localStorage.getItem('sider-collapsed') === 'true') {
+                this.collapsed = true;
+                document.documentElement.classList.add('sider-collapsed-init');
+                return;
+            }
             this.collapsed = collapsed;
             if (collapsed) {
                 document.documentElement.classList.add('sider-collapsed-init');
@@ -135,6 +142,34 @@
                 localStorage.setItem('sider-collapsed', collapsed.toString());
             }
         },
+        navigate(key) {
+            if (!key) return;
+            if (key.startsWith('http')) {
+                window.open(key, '_blank', 'noopener,noreferrer');
+                return;
+            }
+            if (key === window.location.pathname) {
+                return;
+            }
+            if (!document.getElementById('panel-nav-progress')) {
+                const bar = document.createElement('div');
+                bar.id = 'panel-nav-progress';
+                document.body.appendChild(bar);
+            }
+            document.documentElement.classList.add('panel-page-leaving');
+            setTimeout(() => {
+                location.href = key;
+            }, 95);
+        },
+    };
+
+    window.addEventListener('pageshow', () => {
+        document.documentElement.classList.remove('panel-page-leaving');
+    });
+
+    window.__xuiAccountMeta = {
+        username: '{{ if .user }}{{ .user.Username }}{{ else }}guest{{ end }}',
+        role: '{{ if .user }}{{ if .user.Role }}{{ .user.Role }}{{ else }}admin{{ end }}{{ else }}viewer{{ end }}',
     };
 </script>
 {{end}}

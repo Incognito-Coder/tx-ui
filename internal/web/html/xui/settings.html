@@ -1121,9 +1121,32 @@
                     </div>
 
                     <template v-if="staffModal.form.role === 'staff'">
-                        <a-divider orientation="left" style="font-size: 13px; font-weight: 600; margin: 12px 0;">Inbound Scope</a-divider>
-                        <a-form-item label="Allowed Inbound IDs (* for all, or comma-separated e.g. 1, 2, 5)">
-                            <a-input v-model.trim="staffModal.form.allowedInbounds" placeholder="*"></a-input>
+                        <a-divider orientation="left" style="font-size: 13px; font-weight: 600; margin: 12px 0;">{{ i18n "pages.settings.staff.quickPresets" }}</a-divider>
+                        <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+                            <a-button size="small" @click="applyStaffPreset('operator')">{{ i18n "pages.settings.staff.presetOperator" }}</a-button>
+                            <a-button size="small" @click="applyStaffPreset('clients')">{{ i18n "pages.settings.staff.presetClients" }}</a-button>
+                            <a-button size="small" @click="applyStaffPreset('support')">{{ i18n "pages.settings.staff.presetSupport" }}</a-button>
+                            <a-button size="small" @click="applyStaffPreset('readonly')">{{ i18n "pages.settings.staff.presetReadonly" }}</a-button>
+                        </div>
+
+                        <a-divider orientation="left" style="font-size: 13px; font-weight: 600; margin: 12px 0;">{{ i18n "pages.settings.staff.inboundScope" }}</a-divider>
+                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+                            <span style="font-size: 12.5px;">{{ i18n "pages.settings.staff.allInbounds" }}</span>
+                            <a-switch size="small" v-model="staffModal.allInbounds" @change="onToggleAllInbounds"></a-switch>
+                        </div>
+                        <a-form-item v-if="!staffModal.allInbounds" label='{{ i18n "pages.settings.staff.allowedInboundsHint" }}'>
+                            <a-select v-if="inboundOptions.length > 0"
+                                      mode="multiple"
+                                      :dropdown-class-name="themeSwitcher.currentTheme"
+                                      v-model="staffModal.selectedInboundIds"
+                                      @change="syncSelectedInboundsToForm"
+                                      placeholder='{{ i18n "pages.settings.staff.selectAllowedInbounds" }}'
+                                      style="width: 100%; margin-bottom: 6px;">
+                                <a-select-option v-for="ib in inboundOptions" :key="ib.id" :value="ib.id">
+                                    #[[ ib.id ]] — [[ ib.remark || ib.tag || ib.protocol ]] ([[ ib.protocol ]]:[[ ib.port ]])
+                                </a-select-option>
+                            </a-select>
+                            <a-input v-model.trim="staffModal.form.allowedInbounds" @change="syncFormInboundsToSelect" placeholder="e.g. 1, 2, 5"></a-input>
                         </a-form-item>
 
                         <a-divider orientation="left" style="font-size: 13px; font-weight: 600; margin: 12px 0;">System & Operation Rules</a-divider>
@@ -1175,7 +1198,7 @@
                                 <a-checkbox v-model="staffModal.perms.clientsDelete" @click.stop>Delete Clients</a-checkbox>
                             </div>
                             <div class="staff-perm-item" @click="staffModal.perms.logsRead = !staffModal.perms.logsRead">
-                                <a-checkbox v-model="staffModal.perms.logsRead" @click.stop>View Logs</a-checkbox>
+                                <a-checkbox v-model="staffModal.perms.logsRead" @click.stop>{{ i18n "pages.settings.staff.viewLogs" }}</a-checkbox>
                             </div>
                         </div>
                     </template>
@@ -1254,10 +1277,13 @@
                 themes: []
             },
             staffList: [],
+            inboundOptions: [],
             staffModal: {
                 visible: false,
                 loading: false,
                 isEdit: false,
+                allInbounds: true,
+                selectedInboundIds: [],
                 perms: {
                     inboundsCreate: false,
                     inboundsUpdate: false,
@@ -1721,8 +1747,73 @@
                     console.error('Error fetching staff list:', e);
                 }
             },
+            async fetchInboundOptions() {
+                if (this.inboundOptions.length > 0) return;
+                try {
+                    const res = await HttpUtil.get('/panel/api/inbounds/list', null, { silenceMsg: true });
+                    if (res && res.success && Array.isArray(res.obj)) {
+                        this.inboundOptions = res.obj.map(ib => ({
+                            id: ib.id,
+                            remark: ib.remark,
+                            tag: ib.tag,
+                            protocol: ib.protocol,
+                            port: ib.port,
+                        }));
+                    }
+                } catch (e) {}
+            },
+            parseAllowedInboundIds(raw) {
+                if (!raw || String(raw).trim() === '*') return [];
+                try {
+                    const arr = JSON.parse(raw);
+                    if (Array.isArray(arr)) return arr.map(Number).filter(n => n > 0);
+                } catch (e) {}
+                return String(raw).split(',').map(s => Number(s.trim())).filter(n => n > 0);
+            },
+            onToggleAllInbounds(checked) {
+                if (checked) {
+                    this.staffModal.form.allowedInbounds = '*';
+                    this.staffModal.selectedInboundIds = [];
+                } else {
+                    this.syncSelectedInboundsToForm(this.staffModal.selectedInboundIds);
+                }
+            },
+            syncSelectedInboundsToForm(ids) {
+                const clean = (ids || []).map(Number).filter(n => n > 0);
+                this.staffModal.selectedInboundIds = clean;
+                this.staffModal.form.allowedInbounds = clean.length > 0 ? clean.join(', ') : '';
+            },
+            syncFormInboundsToSelect() {
+                const raw = (this.staffModal.form.allowedInbounds || '').trim();
+                if (raw === '*') {
+                    this.staffModal.allInbounds = true;
+                    this.staffModal.selectedInboundIds = [];
+                } else {
+                    this.staffModal.selectedInboundIds = this.parseAllowedInboundIds(raw);
+                }
+            },
+            applyStaffPreset(preset) {
+                const p = this.staffModal.perms;
+                const f = this.staffModal.form;
+                if (preset === 'operator') {
+                    Object.assign(p, { inboundsCreate: true, inboundsUpdate: true, inboundsDelete: false, clientsCreate: true, clientsUpdate: true, clientsDelete: true, logsRead: true });
+                    Object.assign(f, { canResetTraffic: true, canViewLinks: true, canOperateXray: true, canOperateGeo: false, canBackupDB: true, canRestoreDB: false });
+                } else if (preset === 'clients') {
+                    Object.assign(p, { inboundsCreate: false, inboundsUpdate: false, inboundsDelete: false, clientsCreate: true, clientsUpdate: true, clientsDelete: true, logsRead: false });
+                    Object.assign(f, { canResetTraffic: true, canViewLinks: true, canOperateXray: false, canOperateGeo: false, canBackupDB: false, canRestoreDB: false });
+                } else if (preset === 'support') {
+                    Object.assign(p, { inboundsCreate: false, inboundsUpdate: false, inboundsDelete: false, clientsCreate: false, clientsUpdate: true, clientsDelete: false, logsRead: true });
+                    Object.assign(f, { canResetTraffic: true, canViewLinks: true, canOperateXray: false, canOperateGeo: false, canBackupDB: false, canRestoreDB: false });
+                } else {
+                    Object.assign(p, { inboundsCreate: false, inboundsUpdate: false, inboundsDelete: false, clientsCreate: false, clientsUpdate: false, clientsDelete: false, logsRead: false });
+                    Object.assign(f, { canResetTraffic: false, canViewLinks: true, canOperateXray: false, canOperateGeo: false, canBackupDB: false, canRestoreDB: false });
+                }
+            },
             openAddStaffModal() {
+                this.fetchInboundOptions();
                 this.staffModal.isEdit = false;
+                this.staffModal.allInbounds = true;
+                this.staffModal.selectedInboundIds = [];
                 this.staffModal.perms = {
                     inboundsCreate: false,
                     inboundsUpdate: false,
@@ -1750,6 +1841,7 @@
                 this.staffModal.visible = true;
             },
             openEditStaffModal(record) {
+                this.fetchInboundOptions();
                 this.staffModal.isEdit = true;
                 let perms = [];
                 try {
@@ -1767,13 +1859,16 @@
                     clientsDelete: hasP('clients:delete'),
                     logsRead: hasP('logs:read'),
                 };
+                const rawScope = (record.allowedInbounds || '*').trim();
+                this.staffModal.allInbounds = !rawScope || rawScope === '*';
+                this.staffModal.selectedInboundIds = this.staffModal.allInbounds ? [] : this.parseAllowedInboundIds(rawScope);
                 this.staffModal.form = {
                     id: record.id,
                     username: record.username,
                     password: '',
                     role: record.role || 'staff',
                     permissions: record.permissions || '*',
-                    allowedInbounds: record.allowedInbounds || '*',
+                    allowedInbounds: rawScope || '*',
                     canResetTraffic: record.canResetTraffic,
                     canBackupDB: !!record.canBackupDB,
                     canRestoreDB: !!record.canRestoreDB,
@@ -2228,18 +2323,21 @@
                 }
             }
         },
+        watch: {
+            allSetting: {
+                deep: true,
+                handler() {
+                    this.saveBtnDisable = this.oldAllSetting.equals(this.allSetting);
+                },
+            },
+        },
         async mounted() {
             this.entryHost = window.location.hostname;
             this.entryPort = window.location.port;
             this.entryProtocol = window.location.protocol;
             this.entryIsIP = this._isIp(this.entryHost);
-            await this.getAllSetting();
-            await this.fetchDBStatus();
-            await this.fetchStaffList();
-            while (true) {
-                await PromiseUtil.sleep(1000);
-                this.saveBtnDisable = this.oldAllSetting.equals(this.allSetting);
-            }
+            await Promise.all([this.getAllSetting(), this.fetchDBStatus(), this.fetchStaffList()]);
+            this.saveBtnDisable = this.oldAllSetting.equals(this.allSetting);
         }
     });
 </script>

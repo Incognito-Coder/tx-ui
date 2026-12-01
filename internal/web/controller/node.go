@@ -37,6 +37,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 	admin.POST("/del/:id", a.deleteNode)
 	admin.POST("/:id/test", a.testNode)
 	admin.POST("/:id/sync", a.syncNode)
+	admin.POST("/syncAll", a.syncAllNodes)
 	admin.POST("/:id/stop", a.stopNode)
 	admin.POST("/:id/regenerateCert", a.regenerateCert)
 	admin.POST("/:id/resetTraffic", a.resetTraffic)
@@ -46,7 +47,7 @@ func (a *NodeController) initRouter(g *gin.RouterGroup) {
 
 func (a *NodeController) requireAdmin(c *gin.Context) {
 	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
+	if user == nil || !user.IsAdmin() {
 		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: admin role required")
 		c.Abort()
 		return
@@ -168,6 +169,12 @@ func (a *NodeController) syncNode(c *gin.Context) {
 	jsonMsg(c, "Node Xray synchronized and started successfully", nil)
 }
 
+func (a *NodeController) syncAllNodes(c *gin.Context) {
+	force := c.Query("force") == "true"
+	service.SyncAllEnabledNodes(force)
+	jsonMsg(c, "All enabled nodes synchronized", nil)
+}
+
 func (a *NodeController) stopNode(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
@@ -228,7 +235,13 @@ func (a *NodeController) getLogs(c *gin.Context) {
 		jsonMsg(c, "Invalid node ID", err)
 		return
 	}
-	logsResp, err := service.GetRemoteNodeLogs(id)
+	limit := 200
+	if rawLim := c.Query("limit"); rawLim != "" {
+		if v, convErr := strconv.Atoi(rawLim); convErr == nil && v > 0 {
+			limit = v
+		}
+	}
+	logsResp, err := service.GetRemoteNodeLogs(id, limit)
 	if err != nil {
 		jsonMsg(c, fmt.Sprintf("Failed to fetch node logs: %v", err), err)
 		return

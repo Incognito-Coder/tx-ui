@@ -31,7 +31,19 @@ var (
 	isRolledBack       atomic.Bool
 	lastRollbackReason atomic.String
 	lastRollbackTime   atomic.Int64
+
+	sharedTrafficAPIMu   sync.Mutex
+	sharedTrafficAPI     *xray.XrayAPI
+	sharedTrafficAPIPort int
 )
+
+func closeSharedTrafficAPILocked() {
+	if sharedTrafficAPI != nil {
+		sharedTrafficAPI.Close()
+		sharedTrafficAPI = nil
+		sharedTrafficAPIPort = 0
+	}
+}
 
 type XrayService struct {
 	inboundService     InboundService
@@ -485,14 +497,43 @@ func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, 
 	if apiPort <= 0 {
 		return nil, nil, errors.New("invalid xray api port")
 	}
-	s.xrayAPI.Init(apiPort)
-	defer s.xrayAPI.Close()
 
-	traffic, clientTraffic, err := s.xrayAPI.GetTraffic(true)
+	sharedTrafficAPIMu.Lock()
+	defer sharedTrafficAPIMu.Unlock()
+
+	if sharedTrafficAPI == nil || sharedTrafficAPIPort != apiPort {
+		closeSharedTrafficAPILocked()
+		api := &xray.XrayAPI{}
+		if err := api.Init(apiPort); err != nil {
+			return nil, nil, err
+		}
+		sharedTrafficAPI = api
+		sharedTrafficAPIPort = apiPort
+	}
+
+	traffic, clientTraffic, err := sharedTrafficAPI.GetTraffic(true)
 	if err != nil {
-		return nil, nil, err
+		// Reconnect once if pooled gRPC stream went stale after an Xray reload.
+		closeSharedTrafficAPILocked()
+		api := &xray.XrayAPI{}
+		if initErr := api.Init(apiPort); initErr != nil {
+			return nil, nil, err
+		}
+		sharedTrafficAPI = api
+		sharedTrafficAPIPort = apiPort
+		traffic, clientTraffic, err = sharedTrafficAPI.GetTraffic(true)
+		if err != nil {
+			closeSharedTrafficAPILocked()
+			return nil, nil, err
+		}
 	}
 	return traffic, clientTraffic, nil
+}
+
+func (s *XrayService) ClearOnlineClients() {
+	if p != nil {
+		p.SetOnlineClients(nil)
+	}
 }
 
 func (s *XrayService) RestartXray(isForce bool) error {
@@ -631,6 +672,9 @@ func (s *XrayService) StopXray() error {
 	lock.Lock()
 	defer lock.Unlock()
 	isManuallyStopped.Store(true)
+	sharedTrafficAPIMu.Lock()
+	closeSharedTrafficAPILocked()
+	sharedTrafficAPIMu.Unlock()
 	logger.Debug("Attempting to stop Xray...")
 	if p != nil && p.IsRunning() {
 		return p.Stop()

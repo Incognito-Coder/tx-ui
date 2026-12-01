@@ -50,7 +50,7 @@ func (a *XUIController) clients(c *gin.Context) {
 
 func (a *XUIController) nodes(c *gin.Context) {
 	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
+	if user == nil || !user.IsAdmin() {
 		render403(c, "pages.forbidden.settingsDenied")
 		return
 	}
@@ -59,7 +59,7 @@ func (a *XUIController) nodes(c *gin.Context) {
 
 func (a *XUIController) settings(c *gin.Context) {
 	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
+	if user == nil || !user.IsAdmin() {
 		render403(c, "pages.forbidden.settingsDenied")
 		return
 	}
@@ -68,7 +68,7 @@ func (a *XUIController) settings(c *gin.Context) {
 
 func (a *XUIController) xraySettings(c *gin.Context) {
 	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
+	if user == nil || !user.IsAdmin() {
 		render403(c, "pages.forbidden.xrayDenied")
 		return
 	}

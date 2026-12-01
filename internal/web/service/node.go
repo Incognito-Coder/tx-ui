@@ -317,22 +317,30 @@ func (s *NodeService) GetDefaultNodeTemplate() string {
 }
 
 // GetInstallDetails builds copy-pasteable POSIX sh setup scripts & manual commands
-// supporting both standard Linux (systemd) and OpenWrt (procd, musl) node hosts.
+// supporting Linux (systemd), Alpine (OpenRC), and OpenWrt (procd) hosts.
+// Each node uses port-scoped service, env, and data paths so multiple panels
+// can bind distinct ports on the same node server without overwriting each other.
 func (s *NodeService) GetInstallDetails(id int) (map[string]interface{}, error) {
 	n, err := s.GetNode(id)
 	if err != nil {
 		return nil, err
 	}
 
+	svcName := fmt.Sprintf("x-ui-node-%d", n.Port)
+	dataDir := fmt.Sprintf("/etc/x-ui/node-%d", n.Port)
+	envFile := fmt.Sprintf("/etc/x-ui/x-ui-node-%d.env", n.Port)
+	certPath := fmt.Sprintf("%s/node.crt", dataDir)
+	keyPath := fmt.Sprintf("%s/node.key", dataDir)
+
 	cliCmd := fmt.Sprintf(
-		`/usr/local/x-ui/x-ui node --port %d --token "%s" --cert /etc/x-ui/node/node.crt --key /etc/x-ui/node/node.key`,
-		n.Port, n.Token,
+		`/usr/local/x-ui/x-ui node --port %d --token "%s" --data-dir %s --cert %s --key %s`,
+		n.Port, n.Token, dataDir, certPath, keyPath,
 	)
 
-	installScript := fmt.Sprintf(`cat << 'EOF_NODE' | sh
+	const installTemplate = `cat << 'EOF_NODE' | sh
 #!/bin/sh
 set -e
-mkdir -p /etc/x-ui/node /usr/local
+mkdir -p __DATA_DIR__ /etc/x-ui /usr/local
 
 if [ ! -x /usr/local/x-ui/x-ui ]; then
   ARCH=$(uname -m)
@@ -365,36 +373,51 @@ if [ ! -x /usr/local/x-ui/x-ui ]; then
   chmod +x /usr/local/x-ui/x-ui /usr/local/x-ui/bin/* 2>/dev/null || true
 fi
 
-cat << 'CRT_EOF' > /etc/x-ui/node/node.crt
-%s
-CRT_EOF
-cat << 'KEY_EOF' > /etc/x-ui/node/node.key
-%s
-KEY_EOF
-chmod 600 /etc/x-ui/node/node.key
+# Stop legacy un-suffixed x-ui-node service only if it is bound to the exact same port.
+if [ -f /etc/x-ui/x-ui-node.env ] && grep -Eq '^XUI_NODE_PORT=__PORT__([[:space:]]|$)' /etc/x-ui/x-ui-node.env 2>/dev/null; then
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop x-ui-node 2>/dev/null || true
+    systemctl disable x-ui-node 2>/dev/null || true
+  elif command -v rc-service >/dev/null 2>&1; then
+    rc-service x-ui-node stop 2>/dev/null || true
+    rc-update del x-ui-node default 2>/dev/null || true
+  elif [ -x /etc/init.d/x-ui-node ]; then
+    /etc/init.d/x-ui-node stop 2>/dev/null || true
+    /etc/init.d/x-ui-node disable 2>/dev/null || true
+  fi
+fi
 
-cat << 'ENV_EOF' > /etc/x-ui/x-ui-node.env
+cat << 'CRT_EOF' > __CERT_PATH__
+__CERT_PEM__
+CRT_EOF
+cat << 'KEY_EOF' > __KEY_PATH__
+__KEY_PEM__
+KEY_EOF
+chmod 600 __KEY_PATH__
+
+cat << 'ENV_EOF' > __ENV_FILE__
 XUI_BIN_FOLDER=/usr/local/x-ui/bin
+XUI_ENV_FILE=__ENV_FILE__
 XUI_NODE_LISTEN=0.0.0.0
-XUI_NODE_PORT=%d
-XUI_NODE_TOKEN=%s
-XUI_NODE_CERT=/etc/x-ui/node/node.crt
-XUI_NODE_KEY=/etc/x-ui/node/node.key
-XUI_NODE_DATA_DIR=/etc/x-ui/node
+XUI_NODE_PORT=__PORT__
+XUI_NODE_TOKEN=__TOKEN__
+XUI_NODE_CERT=__CERT_PATH__
+XUI_NODE_KEY=__KEY_PATH__
+XUI_NODE_DATA_DIR=__DATA_DIR__
 ENV_EOF
-chmod 600 /etc/x-ui/x-ui-node.env
+chmod 600 __ENV_FILE__
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
-  cat << 'SVC_EOF' > /etc/systemd/system/x-ui-node.service
+  cat << 'SVC_EOF' > /etc/systemd/system/__SVC_NAME__.service
 [Unit]
-Description=TX-UI Remote Xray Node Agent
+Description=TX-UI Remote Xray Node Agent (Port __PORT__)
 After=network.target
 
 [Service]
 Type=simple
 WorkingDirectory=/usr/local/x-ui/
-EnvironmentFile=/etc/x-ui/x-ui-node.env
-ExecStart=/usr/local/x-ui/x-ui node
+EnvironmentFile=__ENV_FILE__
+ExecStart=/usr/local/x-ui/x-ui node --port __PORT__ --env __ENV_FILE__
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=65536
@@ -403,24 +426,24 @@ LimitNOFILE=65536
 WantedBy=multi-user.target
 SVC_EOF
   systemctl daemon-reload
-  systemctl enable x-ui-node
-  systemctl restart x-ui-node
-  systemctl status x-ui-node --no-pager -l || true
+  systemctl enable __SVC_NAME__
+  systemctl restart __SVC_NAME__
+  systemctl status __SVC_NAME__ --no-pager -l || true
 elif [ -f /etc/rc.common ] || [ -f /etc/openwrt_release ]; then
-  cat << 'INIT_EOF' > /etc/init.d/x-ui-node
+  cat << 'INIT_EOF' > /etc/init.d/__SVC_NAME__
 #!/bin/sh /etc/rc.common
 START=99
 USE_PROCD=1
 
 start_service() {
   procd_open_instance
-  procd_set_param command /usr/local/x-ui/x-ui node
-  if [ -f /etc/x-ui/x-ui-node.env ]; then
+  procd_set_param command /usr/local/x-ui/x-ui node --port __PORT__ --env __ENV_FILE__
+  if [ -f __ENV_FILE__ ]; then
     set -a
-    . /etc/x-ui/x-ui-node.env
+    . __ENV_FILE__
     set +a
   fi
-  procd_set_param env XUI_BIN_FOLDER="${XUI_BIN_FOLDER:-/usr/local/x-ui/bin}" XUI_NODE_LISTEN="${XUI_NODE_LISTEN:-0.0.0.0}" XUI_NODE_PORT="${XUI_NODE_PORT:-%d}" XUI_NODE_TOKEN="${XUI_NODE_TOKEN}" XUI_NODE_CERT="${XUI_NODE_CERT:-/etc/x-ui/node/node.crt}" XUI_NODE_KEY="${XUI_NODE_KEY:-/etc/x-ui/node/node.key}" XUI_NODE_DATA_DIR="${XUI_NODE_DATA_DIR:-/etc/x-ui/node}"
+  procd_set_param env XUI_BIN_FOLDER="${XUI_BIN_FOLDER:-/usr/local/x-ui/bin}" XUI_ENV_FILE="__ENV_FILE__" XUI_NODE_LISTEN="${XUI_NODE_LISTEN:-0.0.0.0}" XUI_NODE_PORT="${XUI_NODE_PORT:-__PORT__}" XUI_NODE_TOKEN="${XUI_NODE_TOKEN}" XUI_NODE_CERT="${XUI_NODE_CERT:-__CERT_PATH__}" XUI_NODE_KEY="${XUI_NODE_KEY:-__KEY_PATH__}" XUI_NODE_DATA_DIR="${XUI_NODE_DATA_DIR:-__DATA_DIR__}"
   procd_set_param respawn
   procd_set_param limits nofile="65536 65536"
   procd_set_param stdout 1
@@ -428,17 +451,51 @@ start_service() {
   procd_close_instance
 }
 INIT_EOF
-  chmod +x /etc/init.d/x-ui-node
-  /etc/init.d/x-ui-node enable
-  /etc/init.d/x-ui-node restart
+  chmod +x /etc/init.d/__SVC_NAME__
+  /etc/init.d/__SVC_NAME__ enable
+  /etc/init.d/__SVC_NAME__ restart
+elif command -v rc-service >/dev/null 2>&1 || [ -f /sbin/openrc-run ]; then
+  cat << 'OPENRC_EOF' > /etc/init.d/__SVC_NAME__
+#!/sbin/openrc-run
+name="__SVC_NAME__"
+description="TX-UI Remote Xray Node Agent (Port __PORT__)"
+directory="/usr/local/x-ui"
+command="/usr/local/x-ui/x-ui"
+command_args="node --port __PORT__ --env __ENV_FILE__"
+command_background=true
+pidfile="/run/__SVC_NAME__.pid"
+
+depend() {
+  need net
+}
+
+start_pre() {
+  if [ -f __ENV_FILE__ ]; then
+    set -a
+    . __ENV_FILE__
+    set +a
+  fi
+}
+OPENRC_EOF
+  chmod +x /etc/init.d/__SVC_NAME__
+  rc-update add __SVC_NAME__ default 2>/dev/null || true
+  rc-service __SVC_NAME__ restart
 fi
-echo "TX-UI Node installed and running on port %d!"
-EOF_NODE`,
-		strings.TrimSpace(n.Certificate),
-		strings.TrimSpace(n.PrivateKey),
-		n.Port, n.Token,
-		n.Port, n.Port,
+echo "TX-UI Node (__SVC_NAME__) installed and running on port __PORT__!"
+EOF_NODE`
+
+	replacer := strings.NewReplacer(
+		"__SVC_NAME__", svcName,
+		"__DATA_DIR__", dataDir,
+		"__ENV_FILE__", envFile,
+		"__CERT_PATH__", certPath,
+		"__KEY_PATH__", keyPath,
+		"__PORT__", fmt.Sprintf("%d", n.Port),
+		"__TOKEN__", n.Token,
+		"__CERT_PEM__", strings.TrimSpace(n.Certificate),
+		"__KEY_PEM__", strings.TrimSpace(n.PrivateKey),
 	)
+	installScript := replacer.Replace(installTemplate)
 
 	return map[string]interface{}{
 		"id":            n.Id,
@@ -448,6 +505,9 @@ EOF_NODE`,
 		"token":         n.Token,
 		"certificate":   n.Certificate,
 		"privateKey":    n.PrivateKey,
+		"serviceName":   svcName,
+		"dataDir":       dataDir,
+		"envFile":       envFile,
 		"cliCommand":    cliCmd,
 		"installScript": installScript,
 	}, nil

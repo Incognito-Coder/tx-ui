@@ -182,6 +182,9 @@ func (s *UserService) CreateStaffUser(username, password, role, permissions, all
 	if role == "" {
 		role = "staff"
 	}
+	if role != "admin" && role != "staff" && role != "viewer" {
+		return nil, errors.New("invalid role: must be admin, staff, or viewer")
+	}
 	if permissions == "" {
 		permissions = `["inbounds:read","clients:read","clients:view_links"]`
 	}
@@ -254,8 +257,29 @@ func (s *UserService) UpdateStaffUser(id int, username, password, role, permissi
 	}
 
 	if role != "" {
+		if role != "admin" && role != "staff" && role != "viewer" {
+			return errors.New("invalid role: must be admin, staff, or viewer")
+		}
 		user.Role = role
 	}
+	if status != "" && status != "active" && status != "disabled" {
+		return errors.New("invalid status: must be active or disabled")
+	}
+
+	// Prevent locking out the panel by demoting or disabling the last active administrator.
+	willBeAdmin := user.Role == "" || user.Role == "admin"
+	willBeActive := (status == "" && user.Status != "disabled") || status == "active"
+	wasActiveAdmin := existingRoleIsActiveAdmin(db, id)
+	if wasActiveAdmin && (!willBeAdmin || !willBeActive) {
+		var otherActiveAdmins int64
+		db.Model(&model.User{}).
+			Where("id != ? AND (role = ? OR role = '') AND (status = ? OR status = '')", id, "admin", "active").
+			Count(&otherActiveAdmins)
+		if otherActiveAdmins == 0 {
+			return errors.New("cannot demote or disable the only active administrator account")
+		}
+	}
+
 	if permissions != "" {
 		user.Permissions = permissions
 	}
@@ -295,18 +319,26 @@ func (s *UserService) UpdateStaffUser(id int, username, password, role, permissi
 	return db.Save(user).Error
 }
 
+func existingRoleIsActiveAdmin(db *gorm.DB, id int) bool {
+	var u model.User
+	if err := db.Select("role, status").Where("id = ?", id).First(&u).Error; err != nil {
+		return false
+	}
+	return (u.Role == "" || u.Role == "admin") && u.Status != "disabled"
+}
+
 func (s *UserService) DeleteStaffUser(id int) error {
 	db := database.GetDB()
 	var totalAdmins int64
-	db.Model(&model.User{}).Where("role = ? OR role = ''", "admin").Count(&totalAdmins)
+	db.Model(&model.User{}).Where("(role = ? OR role = '') AND (status = ? OR status = '')", "admin", "active").Count(&totalAdmins)
 
 	user, err := s.GetUserById(id)
 	if err != nil {
 		return err
 	}
 
-	if user.IsAdmin() && totalAdmins <= 1 {
-		return errors.New("cannot delete the only remaining admin account")
+	if user.IsAdmin() && user.Status != "disabled" && totalAdmins <= 1 {
+		return errors.New("cannot delete the only remaining active admin account")
 	}
 
 	return db.Delete(&model.User{}, id).Error

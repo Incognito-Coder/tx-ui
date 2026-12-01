@@ -13,7 +13,6 @@ import (
 	"x-ui/internal/web"
 	"x-ui/internal/web/global"
 
-	"github.com/joho/godotenv"
 	"github.com/op/go-logging"
 	"github.com/spf13/cobra"
 )
@@ -48,7 +47,7 @@ func RunWebServer() {
 		log.Fatalf("Unknown log level: %v", config.GetLogLevel())
 	}
 
-	_ = godotenv.Load("/etc/x-ui/x-ui.env", "/usr/local/x-ui/.env", ".env")
+	loadPanelEnv()
 
 	err := database.InitDB(config.GetDBPath())
 	if err != nil {

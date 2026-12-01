@@ -986,10 +986,10 @@
                             <div slot="title">
                                 <div class="clients-card-header">
                                     <div class="clients-action-buttons">
-                                        <a-button @click="clientModal.showAdd()" icon="user-add" type="primary" :disabled="currentUser.isViewer">
+                                        <a-button @click="clientModal.showAdd()" icon="user-add" type="primary" :disabled="!userCaps.canCreate">
                                             <template v-if="!isMobile">{{ i18n "pages.client.add" }}</template>
                                         </a-button>
-                                        <a-button @click="bulkModal.show()" icon="usergroup-add" :disabled="currentUser.isViewer">
+                                        <a-button @click="bulkModal.show()" icon="usergroup-add" :disabled="!userCaps.canCreate">
                                             <template v-if="!isMobile">{{ i18n "pages.client.bulk" }}</template>
                                         </a-button>
                                         <a-dropdown :trigger="['click']">
@@ -997,15 +997,15 @@
                                                 <template v-if="!isMobile">{{ i18n "pages.inbounds.generalActions" }}</template>
                                             </a-button>
                                             <a-menu :theme="themeSwitcher.currentTheme" @click="handleGeneralAction" slot="overlay">
-                                                <a-menu-item key="resetAllTraffics" :disabled="currentUser.isViewer || !currentUser.canResetTraffic">
+                                                <a-menu-item key="resetAllTraffics" :disabled="!userCaps.canResetTraffic">
                                                     <a-icon type="retweet"></a-icon>
                                                     {{ i18n "pages.inbounds.resetAllClientTraffics" }}
                                                 </a-menu-item>
-                                                <a-menu-item key="delDepleted" style="color: var(--ui-danger);" :disabled="currentUser.isViewer">
+                                                <a-menu-item key="delDepleted" style="color: var(--ui-danger);" :disabled="!userCaps.canDelete">
                                                     <a-icon type="rest"></a-icon>
                                                     {{ i18n "pages.inbounds.delDepletedClients" }}
                                                 </a-menu-item>
-                                                <a-menu-item key="export">
+                                                <a-menu-item key="export" :disabled="!userCaps.canViewLinks">
                                                     <a-icon type="export"></a-icon>
                                                     {{ i18n "pages.inbounds.export" }}
                                                 </a-menu-item>
@@ -1072,7 +1072,7 @@
 
                                         <!-- Bulk Manage Links Button -->
                                         <a-button @click="openBulkLinksModal" icon="link" type="primary" ghost
-                                            v-if="selectedRowKeys.length > 0" :disabled="currentUser.isViewer">
+                                            v-if="selectedRowKeys.length > 0" :disabled="!userCaps.canEdit">
                                             <template v-if="!isMobile">{{ i18n "pages.node_clients.bulkManageLinks" }} ([[ selectedRowKeys.length ]])</template>
                                             <template v-else>
                                                 <a-icon type="link"></a-icon> ([[ selectedRowKeys.length ]])
@@ -1080,7 +1080,7 @@
                                         </a-button>
 
                                         <a-button @click="confirmBulkDelete" icon="delete" type="danger"
-                                            v-if="selectedRowKeys.length > 0" :disabled="currentUser.isViewer">
+                                            v-if="selectedRowKeys.length > 0" :disabled="!userCaps.canDelete">
                                             <template v-if="!isMobile">{{ i18n "delete" }} ([[ selectedRowKeys.length ]])</template>
                                             <template v-else>([[ selectedRowKeys.length ]])</template>
                                         </a-button>
@@ -1168,15 +1168,15 @@
                                                     <a-icon type="info-circle"></a-icon>
                                                     {{ i18n "pages.inbounds.details" }}
                                                 </a-menu-item>
-                                                <a-menu-item key="showLinks">
+                                                <a-menu-item key="showLinks" :disabled="!userCaps.canViewLinks">
                                                     <a-icon type="qrcode"></a-icon>
                                                     {{ i18n "qrCode" }} / {{ i18n "links" }}
                                                 </a-menu-item>
-                                                <a-menu-item key="edit" :disabled="currentUser.isViewer">
+                                                <a-menu-item key="edit" :disabled="!userCaps.canEdit">
                                                     <a-icon type="edit"></a-icon>
                                                     {{ i18n "edit" }}
                                                 </a-menu-item>
-                                                <a-menu-item key="manageLinks" :disabled="currentUser.isViewer">
+                                                <a-menu-item key="manageLinks" :disabled="!userCaps.canEdit">
                                                     <a-icon type="link"></a-icon>
                                                     {{ i18n "pages.node_clients.manageLinks" }}
                                                     <template v-if="isMobile">
@@ -1187,12 +1187,12 @@
                                                         </a-badge>
                                                     </template>
                                                 </a-menu-item>
-                                                <a-menu-item key="resetTraffic" :disabled="currentUser.isViewer || !currentUser.canResetTraffic">
+                                                <a-menu-item key="resetTraffic" :disabled="!userCaps.canResetTraffic">
                                                     <a-icon type="retweet"></a-icon>
                                                     {{ i18n "pages.inbounds.resetTraffic" }}
                                                 </a-menu-item>
                                                 <a-menu-divider></a-menu-divider>
-                                                <a-menu-item key="delete" :disabled="currentUser.isViewer">
+                                                <a-menu-item key="delete" :disabled="!userCaps.canDelete">
                                                     <span style="color: var(--ui-danger)">
                                                         <a-icon type="delete"></a-icon> {{ i18n "delete" }}
                                                     </span>
@@ -1204,7 +1204,7 @@
 
                                 <!-- Enable toggle column -->
                                 <template slot="enable" slot-scope="text, c">
-                                    <a-switch :disabled="currentUser.isViewer" @change="toggleEnable(c)" v-model="c.enable"></a-switch>
+                                    <a-switch :disabled="!userCaps.canEdit" @change="toggleEnable(c)" v-model="c.enable"></a-switch>
                                 </template>
 
                                 <!-- Client Email & SubId & Online indicator -->
@@ -1291,8 +1291,8 @@
                                 <template slot="linkedInbounds" slot-scope="text, c">
                                     <div style="display: inline-flex; align-items: center; justify-content: center;">
                                         <template v-if="getClientLinks(c).length === 0">
-                                            <a-tag color="red" class="inbound-menu-trigger" :style="currentUser.isViewer ? 'cursor: default;' : 'cursor: pointer;'"
-                                                   @click="currentUser.isViewer ? null : manageLinks(c)">
+                                            <a-tag color="red" class="inbound-menu-trigger" :style="!userCaps.canEdit ? 'cursor: default;' : 'cursor: pointer;'"
+                                                   @click="!userCaps.canEdit ? null : manageLinks(c)">
                                                 <a-icon type="disconnect"></a-icon>
                                                 <span>{{ i18n "pages.node_clients.manageLinks" }} (0)</span>
                                             </a-tag>
@@ -1314,7 +1314,7 @@
                                                 <a-menu :theme="themeSwitcher.currentTheme" slot="overlay"
                                                     style="max-height: 320px; overflow-y: auto; min-width: 270px; box-shadow: 0 4px 16px rgba(0,0,0,0.18); border-radius: 8px; padding: 4px 0;">
                                                     <a-menu-item-group :title="getClientLinks(c).length + ' {{ i18n "inbounds" }}'">
-                                                        <a-menu-item v-for="l in getClientLinks(c)" :key="l.inboundId" @click="showClientQrcodes(c, l.inboundId)"
+                                                        <a-menu-item v-for="l in getClientLinks(c)" :key="l.inboundId" @click="userCaps.canViewLinks ? showClientQrcodes(c, l.inboundId) : null"
                                                             style="display: flex; align-items: center; justify-content: space-between; padding: 6px 14px;">
                                                             <div style="display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 175px;">
                                                                 <a-icon type="api" style="color: var(--ui-primary);"></a-icon>
@@ -1323,18 +1323,18 @@
                                                             </div>
                                                             <div style="display: flex; align-items: center; gap: 6px;" @click.stop>
                                                                 <a-tag size="small" color="cyan" v-if="l.flow" style="font-size: 10px; margin: 0;">[[ l.flow ]]</a-tag>
-                                                                <a-tooltip title='{{ i18n "copy" }} URI'>
+                                                                <a-tooltip v-if="userCaps.canViewLinks" title='{{ i18n "copy" }} URI'>
                                                                     <a-icon type="copy" style="color: var(--ui-primary); cursor: pointer; font-size: 13px;"
                                                                             @click.stop="copyClientInboundLink(c, l.inboundId)"></a-icon>
                                                                 </a-tooltip>
-                                                                <a-tooltip title='{{ i18n "qrCode" }}'>
+                                                                <a-tooltip v-if="userCaps.canViewLinks" title='{{ i18n "qrCode" }}'>
                                                                     <a-icon type="qrcode" style="color: var(--ui-primary); cursor: pointer; font-size: 13px;"
                                                                             @click.stop="showClientQrcodes(c, l.inboundId)"></a-icon>
                                                                 </a-tooltip>
                                                             </div>
                                                         </a-menu-item>
                                                     </a-menu-item-group>
-                                                    <template v-if="!currentUser.isViewer">
+                                                    <template v-if="userCaps.canEdit">
                                                         <a-menu-divider></a-menu-divider>
                                                         <a-menu-item @click="manageLinks(c)" style="color: var(--ui-primary); font-weight: 500;">
                                                             <a-icon type="edit" style="margin-right: 6px;"></a-icon>
@@ -2174,7 +2174,7 @@
                         <span style="font-size: 11px; font-weight: 600; color: var(--ui-text);">
                             {{ i18n "inbounds" }} ([[ detailModal.links.length ]])
                         </span>
-                        <a-button @click="showClientQrcodes(detailModal.client)" icon="qrcode" type="primary" size="small" style="font-size: 11px; height: 24px; padding: 0 8px;">
+                        <a-button v-if="userCaps.canViewLinks" @click="showClientQrcodes(detailModal.client)" icon="qrcode" type="primary" size="small" style="font-size: 11px; height: 24px; padding: 0 8px;">
                             {{ i18n "qrCode" }}
                         </a-button>
                     </div>
@@ -2190,12 +2190,12 @@
                                 </a-tag>
                                 <strong style="font-size: 11px;">[[ l.remark || l.title ]]</strong>
                             </div>
-                            <a-button v-if="l.protocol === 'amneziawg' || l.protocol === 'wireguard'"
+                            <a-button v-if="userCaps.canViewLinks && (l.protocol === 'amneziawg' || l.protocol === 'wireguard')"
                                       @click="downloadClientConf(l)" icon="download" size="small" type="link"
                                       style="padding: 0 4px; flex-shrink: 0; font-size: 11px; height: 20px;">
                                 {{ i18n "download" }}
                             </a-button>
-                            <a-button @click="copyText(l.link)" icon="copy" size="small" type="link" style="padding: 0 2px; flex-shrink: 0; font-size: 11px; height: 20px;">
+                            <a-button v-if="userCaps.canViewLinks" @click="copyText(l.link)" icon="copy" size="small" type="link" style="padding: 0 2px; flex-shrink: 0; font-size: 11px; height: 20px;">
                                 {{ i18n "copy" }}
                             </a-button>
                         </div>
@@ -2374,11 +2374,13 @@
                 currentUser: {
                     id: {{ if .user }}{{ .user.Id }}{{ else }}0{{ end }},
                     username: '{{ if .user }}{{ .user.Username }}{{ end }}',
-                    role: '{{ if .user }}{{ .user.Role }}{{ else }}admin{{ end }}',
-                    permissions: '{{ if .user }}{{ .user.Permissions }}{{ else }}*{{ end }}',
-                    canResetTraffic: {{ if .user }}{{ if .user.CanResetTraffic }}true{{ else }}false{{ end }}{{ else }}true{{ end }},
-                    isAdmin: {{ if .user }}{{ if .user.IsAdmin }}true{{ else }}false{{ end }}{{ else }}true{{ end }},
-                    isViewer: {{ if .user }}{{ if eq .user.Role "viewer" }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                    role: '{{ if .user }}{{ .user.Role }}{{ else }}viewer{{ end }}',
+                    permissions: '{{ if .user }}{{ .user.Permissions }}{{ end }}',
+                    allowedInbounds: '{{ if .user }}{{ .user.AllowedInbounds }}{{ end }}',
+                    canResetTraffic: {{ if .user }}{{ if .user.CanResetTraffic }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                    canViewLinks: {{ if .user }}{{ if .user.CanViewLinks }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                    isAdmin: {{ if .user }}{{ if .user.IsAdmin }}true{{ else }}false{{ end }}{{ else }}false{{ end }},
+                    isViewer: {{ if .user }}{{ if eq .user.Role "viewer" }}true{{ else }}false{{ end }}{{ else }}true{{ end }},
                 },
                 clientSortBy: 'default',
                 clientSortOrder: 'asc',
@@ -2429,7 +2431,7 @@
                         else this.delayedExpireDays = 0;
                     },
                     showAdd(defaultInboundId = null) {
-                        if (app.currentUser.isViewer) {
+                        if (!app.userCaps.canCreate) {
                             app.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                             return;
                         }
@@ -2482,7 +2484,7 @@
                         this.visible = true;
                     },
                     showEdit(c) {
-                        if (app.currentUser.isViewer) {
+                        if (!app.userCaps.canEdit) {
                             app.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                             return;
                         }
@@ -2554,6 +2556,10 @@
                     limitIp: 0,
                     selectedInboundIds: [],
                     show() {
+                        if (!app.userCaps.canCreate) {
+                            app.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
+                            return;
+                        }
                         this.visible = true;
                         this.selectedInboundIds = (app.clientInbounds || []).map(i => Number(i.id));
                     },
@@ -2655,6 +2661,18 @@
                 },
             },
             computed: {
+                userCaps() {
+                    const u = this.currentUser || {};
+                    const write = !u.isViewer;
+                    const has = (perm) => (typeof XuiPerms !== 'undefined' && XuiPerms.has(u, perm));
+                    return {
+                        canCreate: write && has('clients:create'),
+                        canEdit: write && has('clients:edit'),
+                        canDelete: write && has('clients:delete'),
+                        canResetTraffic: write && (!!u.canResetTraffic || has('clients:reset_traffic')),
+                        canViewLinks: !!(u.isAdmin || (u.canViewLinks && (u.isViewer || has('clients:view_links') || has('clients:view_qr') || has('clients:read')))),
+                    };
+                },
                 clientInbounds() {
                     return (this.allInbounds || []).filter(ib => this.isInboundClientEligible(ib));
                 },
@@ -3097,7 +3115,7 @@
                     return formatSecond((expTime - now) / 1000);
                 },
                 async toggleEnable(c) {
-                    if (this.currentUser.isViewer) {
+                    if (!this.userCaps.canEdit) {
                         c.enable = !c.enable;
                         this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                         return;
@@ -3375,25 +3393,25 @@
                     if (action.key === 'info') this.showClientDetail(c);
                     else if (action.key === 'showLinks') this.showClientQrcodes(c);
                     else if (action.key === 'edit') {
-                        if (this.currentUser.isViewer) {
+                        if (!this.userCaps.canEdit) {
                             this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                             return;
                         }
                         this.clientModal.showEdit(c);
                     } else if (action.key === 'manageLinks') {
-                        if (this.currentUser.isViewer) {
+                        if (!this.userCaps.canEdit) {
                             this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                             return;
                         }
                         this.manageLinks(c);
                     } else if (action.key === 'resetTraffic') {
-                        if (this.currentUser.isViewer || !this.currentUser.canResetTraffic) {
+                        if (!this.userCaps.canResetTraffic) {
                             this.$message.error('{{ i18n "pages.forbidden.trafficResetDenied" }}');
                             return;
                         }
                         this.confirmResetTraffic(c);
                     } else if (action.key === 'delete') {
-                        if (this.currentUser.isViewer) {
+                        if (!this.userCaps.canDelete) {
                             this.$message.error('{{ i18n "pages.forbidden.deleteDenied" }}');
                             return;
                         }
@@ -3450,6 +3468,10 @@
                     return '';
                 },
                 copyClientInboundLink(c, inboundId) {
+                    if (!this.userCaps.canViewLinks) {
+                        this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
+                        return;
+                    }
                     const link = this.getSingleInboundClientLink(c, inboundId);
                     if (link) {
                         this.copyText(link);
@@ -3458,6 +3480,10 @@
                     }
                 },
                 async showClientQrcodes(c, filterInboundId) {
+                    if (!this.userCaps.canViewLinks) {
+                        this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
+                        return;
+                    }
                     this.qrModal.client = c;
                     this.qrModal.title = `${c.email}` + (filterInboundId ? ` - ${this.getInboundRemark(filterInboundId)}` : '');
                     this.qrModal.qrcodes = [];
@@ -3570,6 +3596,10 @@
                     this.$message.success('{{ i18n "copied" }}');
                 },
                 confirmResetTraffic(c) {
+                    if (!this.userCaps.canResetTraffic) {
+                        this.$message.error('{{ i18n "pages.forbidden.trafficResetDenied" }}');
+                        return;
+                    }
                     this.$confirm({
                         title: 'Reset Traffic for ' + c.email,
                         content: 'Are you sure you want to reset traffic for this client?',
@@ -3594,6 +3624,10 @@
                 },
                 resetModalClientTraffic(c) {
                     if (!c || !c.id) return;
+                    if (!this.userCaps.canResetTraffic) {
+                        this.$message.error('{{ i18n "pages.forbidden.trafficResetDenied" }}');
+                        return;
+                    }
                     this.$confirm({
                         title: '{{ i18n "pages.inbounds.resetTraffic" }}: ' + c.email,
                         content: '{{ i18n "pages.inbounds.resetTrafficContent" }}',
@@ -3638,6 +3672,10 @@
                 },
                 async saveModalClientTraffic(c) {
                     if (!c || !c.email) return;
+                    if (!this.userCaps.canEdit) {
+                        this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
+                        return;
+                    }
                     const cm = this.clientModal;
                     cm.trafficEditLoading = true;
                     try {
@@ -3660,7 +3698,7 @@
                     }
                 },
                 confirmDelete(c) {
-                    if (this.currentUser.isViewer) {
+                    if (!this.userCaps.canDelete) {
                         this.$message.error('{{ i18n "pages.forbidden.deleteDenied" }}');
                         return;
                     }
@@ -3679,7 +3717,7 @@
                     });
                 },
                 confirmBulkDelete() {
-                    if (this.currentUser.isViewer) {
+                    if (!this.userCaps.canDelete) {
                         this.$message.error('{{ i18n "pages.forbidden.deleteDenied" }}');
                         return;
                     }
@@ -3707,7 +3745,7 @@
                     });
                 },
                 openBulkLinksModal() {
-                    if (this.currentUser.isViewer) {
+                    if (!this.userCaps.canEdit) {
                         this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
                         return;
                     }
@@ -3772,6 +3810,10 @@
                 },
                 handleGeneralAction(item) {
                     if (item.key === 'resetAllTraffics') {
+                        if (!this.userCaps.canResetTraffic) {
+                            this.$message.error('{{ i18n "pages.forbidden.trafficResetDenied" }}');
+                            return;
+                        }
                         this.$confirm({
                             title: '{{ i18n "pages.inbounds.resetAllClientTraffics" }}',
                             content: 'Are you sure you want to reset traffic for all clients?',
@@ -3784,6 +3826,10 @@
                             },
                         });
                     } else if (item.key === 'delDepleted') {
+                        if (!this.userCaps.canDelete) {
+                            this.$message.error('{{ i18n "pages.forbidden.deleteDenied" }}');
+                            return;
+                        }
                         this.$confirm({
                             title: '{{ i18n "pages.inbounds.delDepletedClients" }}',
                             content: 'Delete all depleted and expired clients?',
@@ -3796,6 +3842,10 @@
                             },
                         });
                     } else if (item.key === 'export') {
+                        if (!this.userCaps.canViewLinks) {
+                            this.$message.error('{{ i18n "pages.forbidden.clientDenied" }}');
+                            return;
+                        }
                         // Export client credentials JSON
                         const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(this.clients, null, 2));
                         const dlAnchor = document.createElement('a');
@@ -3920,7 +3970,14 @@
                 } else if (this.clientSortBy === 'usage' || this.clientSortBy === 'remainingTime') {
                     this.clientSortOrder = 'desc';
                 }
-                window.addEventListener('resize', () => { this.isMobile = window.innerWidth <= 768; });
+                let resizeTimer = null;
+                this._resizeHandler = () => {
+                    if (resizeTimer) clearTimeout(resizeTimer);
+                    resizeTimer = setTimeout(() => {
+                        this.isMobile = window.innerWidth <= 768;
+                    }, 120);
+                };
+                window.addEventListener('resize', this._resizeHandler);
                 this.loading();
                 this.getDefaultSettings();
 
@@ -3938,6 +3995,10 @@
             },
             beforeDestroy() {
                 this.stopClientsRefreshLoop();
+                if (this._resizeHandler) {
+                    window.removeEventListener('resize', this._resizeHandler);
+                    this._resizeHandler = null;
+                }
             },
         });
     </script>

@@ -103,5 +103,6 @@ func init() {
 	nodeCmd.Flags().StringVar(&nodeCert, "cert", "", "Path to TLS server certificate PEM (XUI_NODE_CERT)")
 	nodeCmd.Flags().StringVar(&nodeKey, "key", "", "Path to TLS private key PEM (XUI_NODE_KEY)")
 	nodeCmd.Flags().StringVar(&nodeDataDir, "data-dir", "", "Directory for node state & auto-certs (XUI_NODE_DATA_DIR)")
+	nodeCmd.Flags().StringVar(&nodeEnvFile, "env", "", "Optional env file path for this node instance (XUI_ENV_FILE)")
 	rootCmd.AddCommand(nodeCmd)
 }

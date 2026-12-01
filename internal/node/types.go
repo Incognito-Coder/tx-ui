@@ -48,6 +48,13 @@ type TrafficResponse struct {
 	OnlineClients  []string              `json:"onlineClients"`
 	XrayRunning    bool                  `json:"xrayRunning"`
 	ConfigHash     string                `json:"configHash"`
+	Version        string                `json:"version,omitempty"`
+	XrayVersion    string                `json:"xrayVersion,omitempty"`
+	XrayError      string                `json:"xrayError,omitempty"`
+	CpuUsage       float64               `json:"cpuUsage,omitempty"`
+	MemUsed        uint64                `json:"memUsed,omitempty"`
+	MemTotal       uint64                `json:"memTotal,omitempty"`
+	Uptime         uint64                `json:"uptime,omitempty"`
 }
 
 // HotSyncOp represents an incremental Xray HandlerService update on a remote node.
@@ -79,4 +86,6 @@ type HotSyncResponse struct {
 type LogsResponse struct {
 	Lines      []string `json:"lines"`
 	XrayResult string   `json:"xrayResult,omitempty"`
+	LogPath    string   `json:"logPath,omitempty"`
+	Source     string   `json:"source,omitempty"`
 }

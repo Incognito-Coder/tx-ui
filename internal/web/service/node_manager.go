@@ -332,6 +332,11 @@ func testNodeModel(n *model.Node) (*node.HealthResponse, int64, error) {
 }
 
 func SyncNode(nodeId int, force bool) error {
+	return SyncNodeWithConfig(nodeId, nil, "", force)
+}
+
+// SyncNodeWithConfig synchronizes a remote node, reusing a prebuilt Xray config/hash when supplied.
+func SyncNodeWithConfig(nodeId int, prebuiltRaw json.RawMessage, prebuiltHash string, force bool) error {
 	if nodeId <= 0 {
 		return nil
 	}
@@ -351,16 +356,20 @@ func SyncNode(nodeId int, force bool) error {
 	dirtyGen, forceGen := snapshotNodeSyncState(n.Id)
 	effectiveForce := force || forceGen > 0
 
-	var xs XrayService
-	_, rawCfg, cfgHash, err := xs.GetXrayConfigForNode(n.Id, n)
-	if err != nil {
-		_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
-			"status":         "error",
-			"status_message": err.Error(),
-			"updated_at":     time.Now().Unix(),
-		})
-		MarkNodeDirty(n.Id)
-		return err
+	rawCfg := prebuiltRaw
+	cfgHash := prebuiltHash
+	if len(rawCfg) == 0 || cfgHash == "" {
+		var xs XrayService
+		_, rawCfg, cfgHash, err = xs.GetXrayConfigForNode(n.Id, n)
+		if err != nil {
+			_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
+				"status":         "error",
+				"status_message": err.Error(),
+				"updated_at":     time.Now().Unix(),
+			})
+			MarkNodeDirty(n.Id)
+			return err
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -508,16 +517,20 @@ func SyncAllEnabledNodes(force bool) {
 	wg.Wait()
 }
 
-func GetRemoteNodeLogs(nodeId int) (*node.LogsResponse, error) {
+func GetRemoteNodeLogs(nodeId int, limit ...int) (*node.LogsResponse, error) {
 	var ns NodeService
 	n, err := ns.GetNode(nodeId)
 	if err != nil {
 		return nil, err
 	}
+	path := "/api/node/logs"
+	if len(limit) > 0 && limit[0] > 0 {
+		path = fmt.Sprintf("/api/node/logs?limit=%d", limit[0])
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var resp node.LogsResponse
-	if err := doNodeRequest(ctx, n, http.MethodGet, "/api/node/logs", nil, &resp); err != nil {
+	if err := doNodeRequest(ctx, n, http.MethodGet, path, nil, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -530,7 +543,18 @@ func scaleTrafficValue(v int64, coeff float64) int64 {
 	return int64(math.Round(float64(v) * coeff))
 }
 
-// PollAllNodes inspects health, auto-heals out-of-sync nodes, and collects traffic deltas concurrently.
+type nodePollOutcome struct {
+	nodeId         int
+	batchId        string
+	traffics       []*xray.Traffic
+	clientTraffics []*xray.ClientTraffic
+	nodeUp         int64
+	nodeDown       int64
+	statusFields   map[string]interface{}
+}
+
+// PollAllNodes inspects health, auto-heals out-of-sync nodes, and collects traffic deltas concurrently,
+// coalescing all database writes into minimal serialized transactions to avoid SQLite lock contention.
 func PollAllNodes() {
 	if !nodePollMu.TryLock() {
 		return
@@ -563,107 +587,189 @@ func PollAllNodes() {
 		enabledNodes = append(enabledNodes, n)
 	}
 
+	outcomes := make([]nodePollOutcome, len(enabledNodes))
 	workerCount := min(len(enabledNodes), maxConcurrentNodePolls)
 	if workerCount > 0 {
-		nodeQueue := make(chan *model.Node)
+		type job struct {
+			idx  int
+			node *model.Node
+		}
+		nodeQueue := make(chan job, len(enabledNodes))
 		var wg sync.WaitGroup
 		for range workerCount {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for n := range nodeQueue {
-					pollSingleNode(n, &ns, &xs, &is, &osSvc)
+				for j := range nodeQueue {
+					outcomes[j.idx] = pollSingleNodeNetwork(j.node, &xs)
 				}
 			}()
 		}
-		for _, n := range enabledNodes {
-			nodeQueue <- n
+		for idx, n := range enabledNodes {
+			nodeQueue <- job{idx: idx, node: n}
 		}
 		close(nodeQueue)
 		wg.Wait()
 	}
 
-	// When local Xray is running, XrayTrafficJob already performs this sweep every
-	// second. Repeating it here opens another write transaction and scans client
-	// eligibility tables unnecessarily. Keep the idle sweep for installations
-	// where local Xray is stopped but remote nodes still need expiry enforcement.
+	// Coalesce traffic across all polled nodes into one batched DB commit.
+	var totalTraffics int
+	var totalClientTraffics int
+	for i := range outcomes {
+		totalTraffics += len(outcomes[i].traffics)
+		totalClientTraffics += len(outcomes[i].clientTraffics)
+	}
+
 	var needLocalSweep bool
-	if !xs.IsXrayRunning() {
+	var needRestart bool
+	trafficOK := true
+
+	if totalTraffics > 0 || totalClientTraffics > 0 {
+		allTraffics := make([]*xray.Traffic, 0, totalTraffics)
+		allClientTraffics := make([]*xray.ClientTraffic, 0, totalClientTraffics)
+		for i := range outcomes {
+			allTraffics = append(allTraffics, outcomes[i].traffics...)
+			allClientTraffics = append(allClientTraffics, outcomes[i].clientTraffics...)
+		}
+		LockTrafficPersist()
+		err0, nr0 := is.AddTrafficFromSource(allTraffics, allClientTraffics, false)
+		if err0 != nil {
+			trafficOK = false
+			logger.Warningf("node batch AddTraffic failed: %v", err0)
+		}
+		err1, nr1 := osSvc.AddTraffic(allTraffics, allClientTraffics)
+		if err1 != nil {
+			logger.Warningf("node batch AddOutboundTraffic failed: %v", err1)
+		}
+		UnlockTrafficPersist()
+		needRestart = nr0 || nr1
+	} else if !xs.IsXrayRunning() {
+		// Keep the idle expiry sweep when local Xray is stopped while remote nodes are active.
 		LockTrafficPersist()
 		_, needLocalSweep = is.AddTrafficFromSource(nil, nil, false)
 		UnlockTrafficPersist()
 	}
-	for _, n := range nodes {
-		if n.Enable && isNodeForceSync(n.Id) {
-			_ = SyncNode(n.Id, false)
+
+	for i := range outcomes {
+		o := outcomes[i]
+		if o.nodeId == 0 {
+			continue
+		}
+		if trafficOK && (len(o.traffics) > 0 || len(o.clientTraffics) > 0) {
+			if o.batchId != "" {
+				nodeAckMu.Lock()
+				nodeAckBatchIDs[o.nodeId] = o.batchId
+				nodeAckMu.Unlock()
+			}
+			_ = ns.AddNodeTraffic(o.nodeId, o.nodeUp, o.nodeDown)
+		}
+		if len(o.statusFields) > 0 {
+			_ = ns.UpdateNodeStatus(o.nodeId, o.statusFields)
 		}
 	}
-	if needLocalSweep && xs.IsXrayRunning() {
+
+	var forceSyncIDs []int
+	for _, n := range nodes {
+		if n.Enable && isNodeForceSync(n.Id) {
+			forceSyncIDs = append(forceSyncIDs, n.Id)
+		}
+	}
+	if len(forceSyncIDs) > 0 {
+		var fsWg sync.WaitGroup
+		for _, id := range forceSyncIDs {
+			fsWg.Add(1)
+			go func(nid int) {
+				defer fsWg.Done()
+				logger.Infof("Node %d traffic update exhausted or expired clients; forcing node Xray sync...", nid)
+				if syncErr := SyncNode(nid, false); syncErr != nil {
+					logger.Debugf("PollAllNodes force SyncNode(%d) failed: %v", nid, syncErr)
+				}
+			}(id)
+		}
+		fsWg.Wait()
+	}
+
+	if (needRestart || needLocalSweep) && xs.IsXrayRunning() {
 		if err := xs.RestartXray(true); err != nil {
 			xs.SetToNeedRestart()
 		}
 	}
 }
 
-func pollSingleNode(n *model.Node, ns *NodeService, xs *XrayService, is *InboundService, osSvc *OutboundService) {
-	health, pingMs, err := testNodeModel(n)
-	now := time.Now().Unix()
-	if err != nil {
-		SetNodeOnlineClients(n.Id, nil)
-		_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
-			"status":         "error",
-			"status_message": err.Error(),
-			"ping_ms":        0,
-			"online_count":   0,
-			"updated_at":     now,
-		})
-		return
-	}
-
-	dirty := isNodeDirty(n.Id)
-	forceSync := isNodeForceSync(n.Id)
-	if dirty || forceSync || !health.XrayRunning || health.ConfigHash == "" || nodeConfigDriftCheckDue(n.Id) {
-		_, _, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
-		if hashErr == nil {
-			markNodeConfigChecked(n.Id)
-			if dirty || forceSync || !health.XrayRunning || health.ConfigHash != expectedHash {
-				if syncErr := SyncNode(n.Id, !health.XrayRunning); syncErr != nil {
-					logger.Debugf("pollSingleNode SyncNode(%d) failed: %v", n.Id, syncErr)
-					return
-				}
-			}
-		}
-	}
-
+func pollSingleNodeNetwork(n *model.Node, xs *XrayService) nodePollOutcome {
 	nodeAckMu.Lock()
 	ackBatch := nodeAckBatchIDs[n.Id]
 	nodeAckMu.Unlock()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	start := time.Now()
 	var trResp node.TrafficResponse
 	trErr := doNodeRequest(ctx, n, http.MethodPost, "/api/node/traffic", node.TrafficRequest{
 		AckBatchID: ackBatch,
 	}, &trResp)
+	pingMs := time.Since(start).Milliseconds()
 	cancel()
 
+	now := time.Now().Unix()
 	if trErr != nil {
-		_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
-			"status":         "error",
-			"status_message": trErr.Error(),
-			"ping_ms":        pingMs,
-			"xray_version":   health.XrayVersion,
-			"version":        health.Version,
-			"cpu_usage":      health.CpuUsage,
-			"mem_used":       health.MemUsed,
-			"mem_total":      health.MemTotal,
-			"uptime":         health.Uptime,
-			"last_seen":      now,
-			"updated_at":     now,
-		})
-		return
+		SetNodeOnlineClients(n.Id, nil)
+		return nodePollOutcome{
+			nodeId: n.Id,
+			statusFields: map[string]interface{}{
+				"status":         "error",
+				"status_message": trErr.Error(),
+				"ping_ms":        0,
+				"online_count":   0,
+				"updated_at":     now,
+			},
+		}
+	}
+
+	version := trResp.Version
+	xrayVersion := trResp.XrayVersion
+	xrayError := trResp.XrayError
+	cpuUsage := trResp.CpuUsage
+	memUsed := trResp.MemUsed
+	memTotal := trResp.MemTotal
+	uptime := trResp.Uptime
+
+	// Backwards-compatible fallback for pre-v1.0.0 node agents that omit telemetry from /traffic.
+	if version == "" {
+		if health, hPing, hErr := testNodeModel(n); hErr == nil {
+			version = health.Version
+			xrayVersion = health.XrayVersion
+			xrayError = health.XrayError
+			cpuUsage = health.CpuUsage
+			memUsed = health.MemUsed
+			memTotal = health.MemTotal
+			uptime = health.Uptime
+			pingMs = hPing
+		}
 	}
 
 	SetNodeOnlineClients(n.Id, trResp.OnlineClients)
+
+	dirty := isNodeDirty(n.Id)
+	forceSync := isNodeForceSync(n.Id)
+	syncStatus := "connected"
+	statusMsg := xrayError
+
+	if dirty || forceSync || !trResp.XrayRunning || trResp.ConfigHash == "" || nodeConfigDriftCheckDue(n.Id) {
+		_, rawCfg, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
+		if hashErr == nil {
+			markNodeConfigChecked(n.Id)
+			if dirty || forceSync || !trResp.XrayRunning || trResp.ConfigHash != expectedHash {
+				if syncErr := SyncNodeWithConfig(n.Id, rawCfg, expectedHash, !trResp.XrayRunning); syncErr != nil {
+					logger.Debugf("pollSingleNode SyncNode(%d) failed: %v", n.Id, syncErr)
+					syncStatus = "error"
+					statusMsg = syncErr.Error()
+				} else {
+					syncStatus = "connected"
+					statusMsg = ""
+				}
+			}
+		}
+	}
 
 	var nodeUp, nodeDown int64
 	coeff := n.UsageCoefficient
@@ -686,58 +792,27 @@ func pollSingleNode(n *model.Node, ns *NodeService, xs *XrayService, is *Inbound
 		ct.Down = scaleTrafficValue(ct.Down, coeff)
 	}
 
-	needRestart := false
-	if len(trResp.Traffics) > 0 || len(trResp.ClientTraffics) > 0 {
-		LockTrafficPersist()
-		err0, nr0 := is.AddTrafficFromSource(trResp.Traffics, trResp.ClientTraffics, false)
-		if err0 != nil {
-			logger.Warningf("node %d AddTraffic failed: %v", n.Id, err0)
-		}
-		err1, nr1 := osSvc.AddTraffic(trResp.Traffics, trResp.ClientTraffics)
-		if err1 != nil {
-			logger.Warningf("node %d AddOutboundTraffic failed: %v", n.Id, err1)
-		}
-		UnlockTrafficPersist()
-
-		if err0 == nil {
-			if trResp.BatchID != "" {
-				nodeAckMu.Lock()
-				nodeAckBatchIDs[n.Id] = trResp.BatchID
-				nodeAckMu.Unlock()
-			}
-			_ = ns.AddNodeTraffic(n.Id, nodeUp, nodeDown)
-		}
-		needRestart = nr0 || nr1
-	}
-
-	_ = ns.UpdateNodeStatus(n.Id, map[string]interface{}{
-		"status":         "connected",
-		"status_message": health.XrayError,
-		"xray_version":   health.XrayVersion,
-		"version":        health.Version,
-		"cpu_usage":      health.CpuUsage,
-		"mem_used":       health.MemUsed,
-		"mem_total":      health.MemTotal,
-		"uptime":         health.Uptime,
-		"ping_ms":        pingMs,
-		"online_count":   len(trResp.OnlineClients),
-		"last_seen":      now,
-		"updated_at":     now,
-	})
-
-	if isNodeForceSync(n.Id) {
-		logger.Infof("Node %d traffic update exhausted or expired clients; forcing node Xray restart...", n.Id)
-		if syncErr := SyncNode(n.Id, false); syncErr != nil {
-			logger.Debugf("pollSingleNode force SyncNode(%d) failed: %v", n.Id, syncErr)
-		}
-	}
-	if needRestart {
-		logger.Infof("Node %d traffic update also affected local clients; restarting local Xray...", n.Id)
-		if xs.IsXrayRunning() {
-			if err := xs.RestartXray(true); err != nil {
-				xs.SetToNeedRestart()
-			}
-		}
+	return nodePollOutcome{
+		nodeId:         n.Id,
+		batchId:        trResp.BatchID,
+		traffics:       trResp.Traffics,
+		clientTraffics: trResp.ClientTraffics,
+		nodeUp:         nodeUp,
+		nodeDown:       nodeDown,
+		statusFields: map[string]interface{}{
+			"status":         syncStatus,
+			"status_message": statusMsg,
+			"xray_version":   xrayVersion,
+			"version":        version,
+			"cpu_usage":      cpuUsage,
+			"mem_used":       memUsed,
+			"mem_total":      memTotal,
+			"uptime":         uptime,
+			"ping_ms":        pingMs,
+			"online_count":   len(trResp.OnlineClients),
+			"last_seen":      now,
+			"updated_at":     now,
+		},
 	}
 }
 

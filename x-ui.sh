@@ -3,24 +3,79 @@
 red='\033[0;31m'
 green='\033[0;32m'
 blue='\033[0;34m'
+cyan='\033[0;36m'
 yellow='\033[0;33m'
+white='\033[1;37m'
+bold='\033[1m'
+dim='\033[2m'
 plain='\033[0m'
 
 # Logging helpers (POSIX sh / ash / dash / bash compatible)
 LOGD() {
-    printf '%b\n' "${yellow}[DEG] $* ${plain}"
+    printf '%b\n' "${yellow}[DEG]${plain} $*"
 }
 
 LOGE() {
-    printf '%b\n' "${red}[ERR] $* ${plain}"
+    printf '%b\n' "${red}[ERR]${plain} $*"
 }
 
 LOGI() {
-    printf '%b\n' "${green}[INF] $* ${plain}"
+    printf '%b\n' "${green}[INF]${plain} $*"
 }
 
 LOGW() {
-    printf '%b\n' "${yellow}[WRN] $* ${plain}"
+    printf '%b\n' "${yellow}[WRN]${plain} $*"
+}
+
+# Aligned Unicode box-drawing helpers (56-char inner width)
+ui_box_top() {
+    _title="$1"
+    _c="${2:-$cyan}"
+    printf '%b\n' "${_c}â•­â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•®${plain}"
+    if [ -n "$_title" ]; then
+        printf '%b' "${_c}â”‚ ${white}"
+        printf '%-52s' "$_title"
+        printf '%b\n' "${plain} ${_c}â”‚${plain}"
+        printf '%b\n' "${_c}â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤${plain}"
+    fi
+}
+
+ui_box_rule() {
+    _c="${1:-$cyan}"
+    printf '%b\n' "${_c}â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤${plain}"
+}
+
+ui_box_line() {
+    _text="$1"
+    _c="${2:-$cyan}"
+    printf '%b' "${_c}â”‚ ${plain}"
+    printf '%-52s' "$_text"
+    printf '%b\n' " ${_c}â”‚${plain}"
+}
+
+ui_menu_item() {
+    _num="$1"
+    _label="$2"
+    printf '%b' "${cyan}â”‚ ${green}"
+    printf '%3s.' "$_num"
+    printf '%b' "${plain} "
+    printf '%-47s' "$_label"
+    printf '%b\n' " ${cyan}â”‚${plain}"
+}
+
+ui_kv_item() {
+    _cmd="$1"
+    _desc="$2"
+    printf '%b' "${cyan}â”‚ ${blue}"
+    printf '%-22s' "$_cmd"
+    printf '%b' "${plain} - "
+    printf '%-27s' "$_desc"
+    printf '%b\n' " ${cyan}â”‚${plain}"
+}
+
+ui_box_bottom() {
+    _c="${1:-$cyan}"
+    printf '%b\n' "${_c}â•°â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•¯${plain}"
 }
 
 prompt_read() {
@@ -120,18 +175,69 @@ elif [ -z "${release}" ]; then
     exit 1
 fi
 
-echo "The OS release is: $release"
+xui_bin() {
+    if [ -x /usr/local/x-ui/x-ui ]; then
+        printf '%s\n' "/usr/local/x-ui/x-ui"
+    elif command -v x-ui >/dev/null 2>&1; then
+        command -v x-ui
+    else
+        return 1
+    fi
+}
 
+# Safely read KEY=VALUE from an env file without executing shell syntax.
+read_env_val() {
+    _file="$1"
+    _key="$2"
+    [ -f "$_file" ] || return 1
+    awk -v k="$_key" -F'=' '
+        $0 ~ "^[[:space:]]*" k "=" {
+            v = substr($0, index($0, "=") + 1)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", v)
+            if ((v ~ /^".*"$/) || (v ~ /^\x27.*\x27$/)) {
+                v = substr(v, 2, length(v) - 2)
+            }
+            print v
+            exit
+        }
+    ' "$_file"
+}
+
+format_db_info() {
+    _env_file="/etc/x-ui/x-ui.env"
+    if [ -f "${_env_file}" ]; then
+        _db_type=$(read_env_val "${_env_file}" "XUI_DB_TYPE" | tr '[:upper:]' '[:lower:]')
+        if [ "${_db_type}" = "postgres" ] || [ "${_db_type}" = "postgresql" ] || [ "${_db_type}" = "pg" ]; then
+            _dsn=$(read_env_val "${_env_file}" "XUI_DB_POSTGRES_DSN")
+            if [ -n "${_dsn}" ]; then
+                printf '%s\n' "PostgreSQL (DSN configured)"
+            else
+                _u=$(read_env_val "${_env_file}" "XUI_DB_USER")
+                _h=$(read_env_val "${_env_file}" "XUI_DB_HOST")
+                _p=$(read_env_val "${_env_file}" "XUI_DB_PORT")
+                _d=$(read_env_val "${_env_file}" "XUI_DB_NAME")
+                printf '%s\n' "PostgreSQL (${_u:-postgres}@${_h:-127.0.0.1}:${_p:-5432}/${_d:-xui})"
+            fi
+            return 0
+        fi
+    fi
+    printf '%s\n' "SQLite (/etc/x-ui/x-ui.db)"
+}
+
+_CACHED_LIBC=""
 detect_libc() {
+    if [ -n "$_CACHED_LIBC" ]; then
+        printf '%s\n' "$_CACHED_LIBC"
+        return 0
+    fi
     if [ -f /etc/openwrt_release ] || ls /lib/ld-musl-*.so* >/dev/null 2>&1; then
-        echo "musl"
-        return 0
+        _CACHED_LIBC="musl"
+    elif command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi "musl"; then
+        _CACHED_LIBC="musl"
+    else
+        _CACHED_LIBC="glibc"
     fi
-    if command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi "musl"; then
-        echo "musl"
-        return 0
-    fi
-    echo "glibc"
+    printf '%s\n' "$_CACHED_LIBC"
 }
 
 version_ge() {
@@ -167,23 +273,28 @@ check_libc() {
         fi
     fi
 }
-check_libc
 
 os_version=""
 if [ -f /etc/os-release ]; then
-    os_version=$(grep "^VERSION_ID" /etc/os-release 2>/dev/null | cut -d '=' -f2 | tr -d '"' | tr -d '.')
+    os_version=$(awk -F'=' '/^VERSION_ID=/{gsub(/["\.]/,"",$2); print $2; exit}' /etc/os-release 2>/dev/null)
 fi
 
+_CACHED_INIT_SYSTEM=""
 detect_init_system() {
-    if command -v systemctl >/dev/null 2>&1 && { [ -d /run/systemd/system ] || [ -d /etc/systemd/system ]; }; then
-        echo "systemd"
-    elif [ "$release" = "openwrt" ] || [ -f /etc/init.d/x-ui ] || [ -f /etc/rc.common ]; then
-        echo "procd"
-    elif command -v rc-service >/dev/null 2>&1; then
-        echo "openrc"
-    else
-        echo "unknown"
+    if [ -n "$_CACHED_INIT_SYSTEM" ]; then
+        printf '%s\n' "$_CACHED_INIT_SYSTEM"
+        return 0
     fi
+    if command -v systemctl >/dev/null 2>&1 && { [ -d /run/systemd/system ] || [ -d /etc/systemd/system ]; }; then
+        _CACHED_INIT_SYSTEM="systemd"
+    elif [ "$release" = "openwrt" ] || [ -f /etc/rc.common ]; then
+        _CACHED_INIT_SYSTEM="procd"
+    elif command -v rc-service >/dev/null 2>&1 || [ -f /sbin/openrc-run ]; then
+        _CACHED_INIT_SYSTEM="openrc"
+    else
+        _CACHED_INIT_SYSTEM="unknown"
+    fi
+    printf '%s\n' "$_CACHED_INIT_SYSTEM"
 }
 
 download_file() {
@@ -479,13 +590,14 @@ reset_config() {
 }
 
 factory_reset() {
-    printf '%b\n' "${red}╔══════════════════════════════════════════════════════════╗${plain}"
-    printf '%b\n' "${red}║                     WARNING!                             ║${plain}"
-    printf '%b\n' "${red}║ This will permanently delete ALL inbounds, clients,      ║${plain}"
-    printf '%b\n' "${red}║ custom settings, and staff accounts!                     ║${plain}"
-    printf '%b\n' "${red}║ Admin credentials will be reset to: admin / admin        ║${plain}"
-    printf '%b\n' "${red}║ Default port will be reset to: 2053                      ║${plain}"
-    printf '%b\n' "${red}╚══════════════════════════════════════════════════════════╝${plain}"
+    echo ""
+    ui_box_top "DANGER: FACTORY RESET CONFIRMATION" "$red"
+    ui_box_line "This will permanently delete ALL inbounds, clients," "$red"
+    ui_box_line "custom settings, and staff accounts!" "$red"
+    ui_box_line "Admin credentials will reset to: admin / admin" "$red"
+    ui_box_line "Default web port will reset to: 2053" "$red"
+    ui_box_bottom "$red"
+    echo ""
     confirm "Are you sure you want to factory reset tx-ui?" "n"
     if [ $? -ne 0 ]; then
         if [ $# -eq 0 ]; then
@@ -507,9 +619,9 @@ check_config() {
     fi
     LOGI "${info}"
 
-    existing_webBasePath=$(printf '%s\n' "$info" | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    existing_port=$(printf '%s\n' "$info" | grep -Eo 'port: .+' | awk '{print $2}')
-    existing_cert=$(/usr/local/x-ui/x-ui setting -getCert true | grep -Eo 'cert: .+' | awk '{print $2}')
+    existing_webBasePath=$(printf '%s\n' "$info" | awk '/^webBasePath:/ {print $2; exit}')
+    existing_port=$(printf '%s\n' "$info" | awk '/^port:/ {print $2; exit}')
+    existing_cert=$(/usr/local/x-ui/x-ui setting -getCert true | awk '/^cert:/ {print $2; exit}')
     server_ip=$(get_server_ip)
 
     if [ -n "$existing_cert" ]; then
@@ -525,19 +637,7 @@ check_config() {
         printf '%b\n' "${green}Access URL: http://${server_ip}:${existing_port}${existing_webBasePath}${plain}"
     fi
 
-    env_file="/etc/x-ui/x-ui.env"
-    db_info="SQLite (/etc/x-ui/x-ui.db)"
-    if [ -f "${env_file}" ]; then
-        . "${env_file}" 2>/dev/null || true
-        if [ "${XUI_DB_TYPE:-}" = "postgres" ] || [ "${XUI_DB_TYPE:-}" = "postgresql" ] || [ "${XUI_DB_TYPE:-}" = "pg" ]; then
-            if [ -n "${XUI_DB_POSTGRES_DSN:-}" ]; then
-                db_info="PostgreSQL (${XUI_DB_POSTGRES_DSN})"
-            else
-                db_info="PostgreSQL (${XUI_DB_USER:-postgres}@${XUI_DB_HOST:-127.0.0.1}:${XUI_DB_PORT:-5432}/${XUI_DB_NAME:-xui})"
-            fi
-        fi
-    fi
-    printf '%b\n' "${green}Database: ${db_info}${plain}"
+    printf '%b\n' "${green}Database: $(format_db_info)${plain}"
 }
 
 set_port() {
@@ -553,34 +653,41 @@ set_port() {
     fi
 }
 
-svc_do_start() {
+# Unified init-system service action dispatcher (works for x-ui and x-ui-node[-port])
+svc_action() {
+    _act="$1"
+    _svc="$2"
     _init=$(detect_init_system)
     case "$_init" in
-        systemd) systemctl start x-ui ;;
-        procd) /etc/init.d/x-ui start ;;
-        openrc) rc-service x-ui start ;;
-        *) return 1 ;;
+        systemd)
+            systemctl "$_act" "$_svc"
+            ;;
+        procd)
+            [ -x "/etc/init.d/${_svc}" ] && "/etc/init.d/${_svc}" "$_act"
+            ;;
+        openrc)
+            case "$_act" in
+                enable) rc-update add "$_svc" default ;;
+                disable) rc-update del "$_svc" default ;;
+                *) rc-service "$_svc" "$_act" ;;
+            esac
+            ;;
+        *)
+            return 1
+            ;;
     esac
+}
+
+svc_do_start() {
+    svc_action start "${1:-x-ui}"
 }
 
 svc_do_stop() {
-    _init=$(detect_init_system)
-    case "$_init" in
-        systemd) systemctl stop x-ui ;;
-        procd) /etc/init.d/x-ui stop ;;
-        openrc) rc-service x-ui stop ;;
-        *) return 1 ;;
-    esac
+    svc_action stop "${1:-x-ui}"
 }
 
 svc_do_restart() {
-    _init=$(detect_init_system)
-    case "$_init" in
-        systemd) systemctl restart x-ui ;;
-        procd) /etc/init.d/x-ui restart ;;
-        openrc) rc-service x-ui restart ;;
-        *) return 1 ;;
-    esac
+    svc_action restart "${1:-x-ui}"
 }
 
 start() {
@@ -589,7 +696,7 @@ start() {
         echo ""
         LOGI "Panel is running, No need to start again, If you need to restart, please select restart"
     else
-        svc_do_start
+        svc_action start x-ui
         sleep 2
         check_status
         if [ $? -eq 0 ]; then
@@ -610,7 +717,7 @@ stop() {
         echo ""
         LOGI "Panel stopped, No need to stop again!"
     else
-        svc_do_stop
+        svc_action stop x-ui
         sleep 2
         check_status
         if [ $? -eq 1 ]; then
@@ -626,7 +733,7 @@ stop() {
 }
 
 restart() {
-    svc_do_restart
+    svc_action restart x-ui
     sleep 2
     check_status
     if [ $? -eq 0 ]; then
@@ -662,14 +769,7 @@ status() {
 }
 
 enable() {
-    _init=$(detect_init_system)
-    case "$_init" in
-        systemd) systemctl enable x-ui ;;
-        procd) /etc/init.d/x-ui enable ;;
-        openrc) rc-update add x-ui default ;;
-        *) return 1 ;;
-    esac
-    if [ $? -eq 0 ]; then
+    if svc_action enable x-ui; then
         LOGI "x-ui Set to boot automatically on startup successfully"
     else
         LOGE "x-ui Failed to set Autostart"
@@ -681,14 +781,7 @@ enable() {
 }
 
 disable() {
-    _init=$(detect_init_system)
-    case "$_init" in
-        systemd) systemctl disable x-ui ;;
-        procd) /etc/init.d/x-ui disable ;;
-        openrc) rc-update del x-ui default ;;
-        *) return 1 ;;
-    esac
-    if [ $? -eq 0 ]; then
+    if svc_action disable x-ui; then
         LOGI "x-ui Autostart Cancelled successfully"
     else
         LOGE "x-ui Failed to cancel autostart"
@@ -926,68 +1019,76 @@ is_process_running() {
     [ "$_cnt" -gt 0 ] 2>/dev/null
 }
 
-# 0: running, 1: not running, 2: not installed
-check_status() {
+# Generic service state helpers (0: running, 1: not running, 2: not installed)
+svc_status() {
+    _svc="${1:-x-ui}"
     _init=$(detect_init_system)
     case "$_init" in
         systemd)
-            if [ ! -f /etc/systemd/system/x-ui.service ]; then
-                return 2
-            fi
-            if systemctl is-active --quiet x-ui; then
-                return 0
-            else
-                return 1
-            fi
+            [ -f "/etc/systemd/system/${_svc}.service" ] || return 2
+            systemctl is-active --quiet "$_svc" && return 0 || return 1
             ;;
         procd|openrc)
-            if [ ! -f /etc/init.d/x-ui ] && [ ! -x /usr/local/x-ui/x-ui ]; then
+            if [ ! -f "/etc/init.d/${_svc}" ]; then
                 return 2
             fi
             if command -v ubus >/dev/null 2>&1; then
-                if ubus call service list '{"name":"x-ui"}' 2>/dev/null | grep -q '"running": true'; then
-                    return 0
-                fi
+                ubus call service list "{\"name\":\"${_svc}\"}" 2>/dev/null | grep -q '"running": true' && return 0
             fi
-            if is_process_running '/usr/local/x-ui/x-ui([[:space:]]|$)'; then
-                return 0
+            if [ "$_init" = "openrc" ] && command -v rc-service >/dev/null 2>&1; then
+                rc-service "$_svc" status >/dev/null 2>&1 && return 0 || return 1
+            fi
+            if [ "$_svc" = "x-ui" ]; then
+                is_process_running '/usr/local/x-ui/x-ui([[:space:]]*$|[[:space:]]+run)' && return 0 || return 1
             else
-                return 1
+                _nport=""
+                [ -f "/etc/x-ui/${_svc}.env" ] && _nport=$(read_env_val "/etc/x-ui/${_svc}.env" "XUI_NODE_PORT")
+                [ -z "$_nport" ] && case "$_svc" in x-ui-node-*) _nport="${_svc#x-ui-node-}" ;; esac
+                if [ -n "$_nport" ]; then
+                    is_process_running "/usr/local/x-ui/x-ui[[:space:]]+node.*(--env[[:space:]=][^[:space:]]*${_svc}\.env|--port[[:space:]=]${_nport}([[:space:]]|$))" && return 0 || return 1
+                else
+                    is_process_running '/usr/local/x-ui/x-ui[[:space:]]+node([[:space:]]|$)' && return 0 || return 1
+                fi
             fi
             ;;
         *)
-            if [ ! -x /usr/local/x-ui/x-ui ]; then
-                return 2
+            if [ "$_svc" = "x-ui" ]; then
+                [ -x /usr/local/x-ui/x-ui ] || return 2
+                is_process_running '/usr/local/x-ui/x-ui([[:space:]]*$|[[:space:]]+run)' && return 0 || return 1
             fi
-            if is_process_running '/usr/local/x-ui/x-ui([[:space:]]|$)'; then
-                return 0
-            else
-                return 1
-            fi
+            return 2
             ;;
     esac
 }
 
-check_enabled() {
+svc_enabled() {
+    _svc="${1:-x-ui}"
     _init=$(detect_init_system)
     case "$_init" in
         systemd)
-            _temp=$(systemctl is-enabled x-ui 2>/dev/null)
-            [ "${_temp}" = "enabled" ]
+            [ "$(systemctl is-enabled "$_svc" 2>/dev/null)" = "enabled" ]
             ;;
         procd)
-            if [ -x /etc/init.d/x-ui ]; then
-                /etc/init.d/x-ui enabled >/dev/null 2>&1 && return 0
+            if [ -x "/etc/init.d/${_svc}" ] && "/etc/init.d/${_svc}" enabled >/dev/null 2>&1; then
+                return 0
             fi
-            ls /etc/rc.d/S*x-ui >/dev/null 2>&1
+            ls /etc/rc.d/S*"${_svc}" >/dev/null 2>&1
             ;;
         openrc)
-            rc-update show default 2>/dev/null | grep -qw x-ui
+            rc-update show default 2>/dev/null | grep -qw "$_svc"
             ;;
         *)
             return 1
             ;;
     esac
+}
+
+check_status() {
+    svc_status x-ui
+}
+
+check_enabled() {
+    svc_enabled x-ui
 }
 
 check_uninstall() {
@@ -1059,6 +1160,18 @@ show_xray_status() {
         printf '%b\n' "xray state: ${green}Running${plain}"
     else
         printf '%b\n' "xray state: ${red}Not Running${plain}"
+    fi
+    _nsvcs=$(discover_node_services 2>/dev/null || true)
+    if [ -n "$_nsvcs" ]; then
+        _ntotal=0
+        _nrun=0
+        for _ns in $_nsvcs; do
+            _ntotal=$(( _ntotal + 1 ))
+            if svc_status "$_ns"; then
+                _nrun=$(( _nrun + 1 ))
+            fi
+        done
+        printf '%b\n' "Node agents: ${green}${_nrun}${plain}/${yellow}${_ntotal}${plain} running"
     fi
 }
 
@@ -1510,8 +1623,9 @@ ssl_cert_issue_main() {
 }
 
 ssl_cert_issue() {
-    existing_webBasePath=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    existing_port=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
+    _show_out=$(/usr/local/x-ui/x-ui setting -show true 2>/dev/null || true)
+    existing_webBasePath=$(printf '%s\n' "$_show_out" | awk '/^webBasePath:/ {print $2; exit}')
+    existing_port=$(printf '%s\n' "$_show_out" | awk '/^port:/ {print $2; exit}')
 
     if ! command -v ~/.acme.sh/acme.sh >/dev/null 2>&1; then
         echo "acme.sh could not be found. Installing it..."
@@ -1665,8 +1779,9 @@ ssl_cert_issue() {
 }
 
 ssl_cert_issue_CF() {
-    existing_webBasePath=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    existing_port=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
+    _show_out=$(/usr/local/x-ui/x-ui setting -show true 2>/dev/null || true)
+    existing_webBasePath=$(printf '%s\n' "$_show_out" | awk '/^webBasePath:/ {print $2; exit}')
+    existing_port=$(printf '%s\n' "$_show_out" | awk '/^port:/ {print $2; exit}')
     LOGI "****** Instructions for Use ******"
     LOGI "Follow the steps below to complete the process:"
     LOGI "1. Cloudflare Registered E-mail."
@@ -2137,11 +2252,13 @@ remove_iplimit() {
 
 SSH_port_forwarding() {
     server_ip=$(get_server_ip)
-    existing_webBasePath=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    existing_port=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
-    existing_listenIP=$(/usr/local/x-ui/x-ui setting -getListen true | grep -Eo 'listenIP: .+' | awk '{print $2}')
-    existing_cert=$(/usr/local/x-ui/x-ui setting -getCert true | grep -Eo 'cert: .+' | awk '{print $2}')
-    existing_key=$(/usr/local/x-ui/x-ui setting -getCert true | grep -Eo 'key: .+' | awk '{print $2}')
+    _show_out=$(/usr/local/x-ui/x-ui setting -show true 2>/dev/null || true)
+    _cert_out=$(/usr/local/x-ui/x-ui setting -getCert true 2>/dev/null || true)
+    existing_webBasePath=$(printf '%s\n' "$_show_out" | awk '/^webBasePath:/ {print $2; exit}')
+    existing_port=$(printf '%s\n' "$_show_out" | awk '/^port:/ {print $2; exit}')
+    existing_listenIP=$(/usr/local/x-ui/x-ui setting -getListen true 2>/dev/null | awk '/^listenIP:/ {print $2; exit}')
+    existing_cert=$(printf '%s\n' "$_cert_out" | awk '/^cert:/ {print $2; exit}')
+    existing_key=$(printf '%s\n' "$_cert_out" | awk '/^key:/ {print $2; exit}')
 
     config_listenIP=""
     listen_choice=""
@@ -2218,22 +2335,84 @@ SSH_port_forwarding() {
     esac
 }
 
+run_psql_as_postgres() {
+    _db_target="${1:-postgres}"
+    shift || true
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u postgres -- psql -v ON_ERROR_STOP=1 -d "$_db_target" "$@"
+    elif command -v su >/dev/null 2>&1; then
+        su -s /bin/sh postgres -c "psql -v ON_ERROR_STOP=1 -d '$_db_target' $*"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo -u postgres psql -v ON_ERROR_STOP=1 -d "$_db_target" "$@"
+    else
+        return 1
+    fi
+}
+
+sql_escape_ident() {
+    printf '%s' "$1" | sed 's/"/""/g'
+}
+
+sql_escape_literal() {
+    printf '%s' "$1" | sed "s/'/''/g"
+}
+
+test_pg_env_std() {
+    _bin=$(xui_bin) || { LOGE "x-ui binary not found at /usr/local/x-ui/x-ui"; return 1; }
+    XUI_DB_TYPE=postgres \
+    XUI_DB_POSTGRES_DSN="" \
+    XUI_DB_HOST="$1" \
+    XUI_DB_PORT="$2" \
+    XUI_DB_NAME="$3" \
+    XUI_DB_USER="$4" \
+    XUI_DB_PASSWORD="$5" \
+    XUI_DB_SSLMODE="${6:-disable}" \
+    XUI_DB_TIMEZONE="${7:-UTC}" \
+    "$_bin" migrate test-pg
+}
+
+test_pg_env_dsn() {
+    _bin=$(xui_bin) || { LOGE "x-ui binary not found at /usr/local/x-ui/x-ui"; return 1; }
+    XUI_DB_TYPE=postgres \
+    XUI_DB_POSTGRES_DSN="$1" \
+    "$_bin" migrate test-pg
+}
+
+run_db_migration() {
+    _dir="$1"
+    _bin=$(xui_bin) || { LOGE "x-ui binary not found at /usr/local/x-ui/x-ui"; return 1; }
+
+    _was_running=0
+    check_status
+    if [ $? -eq 0 ]; then
+        _was_running=1
+        LOGI "Stopping tx-ui panel temporarily during migration..."
+        svc_action stop x-ui >/dev/null 2>&1 || true
+        sleep 1
+    fi
+
+    if "$_bin" migrate "$_dir"; then
+        _mig_rc=0
+    else
+        _mig_rc=$?
+    fi
+
+    if [ "$_was_running" -eq 1 ]; then
+        LOGI "Starting tx-ui panel..."
+        svc_action start x-ui >/dev/null 2>&1 || true
+    fi
+    return $_mig_rc
+}
+
 install_postgresql() {
     LOGI "Starting automated PostgreSQL installation..."
     pkg_manager=""
-    if command -v apt-get >/dev/null 2>&1; then
-        pkg_manager="apt-get"
-    elif command -v dnf >/dev/null 2>&1; then
-        pkg_manager="dnf"
-    elif command -v yum >/dev/null 2>&1; then
-        pkg_manager="yum"
-    elif command -v pacman >/dev/null 2>&1; then
-        pkg_manager="pacman"
-    elif command -v apk >/dev/null 2>&1; then
-        pkg_manager="apk"
-    elif command -v opkg >/dev/null 2>&1; then
-        pkg_manager="opkg"
-    fi
+    for _pm in apt-get dnf yum pacman apk opkg; do
+        if command -v "$_pm" >/dev/null 2>&1; then
+            pkg_manager="$_pm"
+            break
+        fi
+    done
 
     if [ -z "${pkg_manager}" ]; then
         LOGE "Supported package manager (apt-get, dnf, yum, pacman, apk, opkg) not found."
@@ -2302,15 +2481,10 @@ install_postgresql() {
     sleep 2
 
     pg_ready=false
-    if command -v pg_isready >/dev/null 2>&1; then
-        if pg_isready -q; then
-            pg_ready=true
-        fi
-    fi
-    if [ "${pg_ready}" = "false" ]; then
-        if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet postgresql; then
-            pg_ready=true
-        fi
+    if command -v pg_isready >/dev/null 2>&1 && pg_isready -q; then
+        pg_ready=true
+    elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet postgresql; then
+        pg_ready=true
     fi
 
     if [ "${pg_ready}" = "false" ]; then
@@ -2332,60 +2506,65 @@ install_postgresql() {
     prompt_read "Database Password [auto-generated: ${default_dbpass}]: " pg_pass "${default_dbpass}"
     pg_port="5432"
 
+    _esc_user_ident=$(sql_escape_ident "${pg_user}")
+    _esc_db_ident=$(sql_escape_ident "${pg_dbname}")
+    _esc_user_lit=$(sql_escape_literal "${pg_user}")
+    _esc_db_lit=$(sql_escape_literal "${pg_dbname}")
+    _esc_pass_lit=$(sql_escape_literal "${pg_pass}")
+
     printf '%b\n' "\n${yellow}Creating PostgreSQL user and database...${plain}"
 
-    sql_commands="
+    run_psql_as_postgres postgres <<SQL_ROLE
 DO \$\$
 BEGIN
-    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${pg_user}') THEN
-        CREATE ROLE \"${pg_user}\" WITH LOGIN PASSWORD '${pg_pass}';
+    IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${_esc_user_lit}') THEN
+        CREATE ROLE "${_esc_user_ident}" WITH LOGIN PASSWORD '${_esc_pass_lit}';
     ELSE
-        ALTER ROLE \"${pg_user}\" WITH PASSWORD '${pg_pass}';
+        ALTER ROLE "${_esc_user_ident}" WITH PASSWORD '${_esc_pass_lit}';
     END IF;
 END
 \$\$;
-"
-    su - postgres -c "psql -v ON_ERROR_STOP=1 -c \"${sql_commands}\"" 2>/dev/null || {
-        sudo -u postgres psql -c "${sql_commands}" 2>/dev/null || true
-    }
-
-    check_db_sql="SELECT 1 FROM pg_database WHERE datname = '${pg_dbname}';"
-    db_exists=$(su - postgres -c "psql -t -A -c \"${check_db_sql}\"" 2>/dev/null || sudo -u postgres psql -t -A -c "${check_db_sql}" 2>/dev/null || echo "")
-
-    if [ "${db_exists}" != "1" ]; then
-        su - postgres -c "psql -c \"CREATE DATABASE \\\"${pg_dbname}\\\" OWNER \\\"${pg_user}\\\";\"" 2>/dev/null || {
-            sudo -u postgres psql -c "CREATE DATABASE \"${pg_dbname}\" OWNER \"${pg_user}\";" 2>/dev/null || true
-        }
+SQL_ROLE
+    if [ $? -ne 0 ]; then
+        LOGE "Failed to create or update PostgreSQL role '${pg_user}'."
+        before_show_menu
+        return 1
     fi
 
-    grant_sql="
-GRANT ALL PRIVILEGES ON DATABASE \"${pg_dbname}\" TO \"${pg_user}\";
-ALTER DATABASE \"${pg_dbname}\" OWNER TO \"${pg_user}\";
-\c \"${pg_dbname}\"
-GRANT ALL ON SCHEMA public TO \"${pg_user}\";
-ALTER SCHEMA public OWNER TO \"${pg_user}\";
-"
-    su - postgres -c "psql -c \"${grant_sql}\"" 2>/dev/null || {
-        sudo -u postgres psql -c "${grant_sql}" 2>/dev/null || true
-    }
-
-    conn_ok=false
-    if command -v psql >/dev/null 2>&1; then
-        if PGPASSWORD="${pg_pass}" psql -h 127.0.0.1 -p "${pg_port}" -U "${pg_user}" -d "${pg_dbname}" -c '\q' 2>/dev/null; then
-            conn_ok=true
+    db_exists=$(run_psql_as_postgres postgres -t -A -c "SELECT 1 FROM pg_database WHERE datname = '${_esc_db_lit}';" 2>/dev/null || echo "")
+    if [ "${db_exists}" != "1" ]; then
+        run_psql_as_postgres postgres -c "CREATE DATABASE \"${_esc_db_ident}\" OWNER \"${_esc_user_ident}\";"
+        if [ $? -ne 0 ]; then
+            LOGE "Failed to create PostgreSQL database '${pg_dbname}'."
+            before_show_menu
+            return 1
         fi
     fi
 
-    if [ "${conn_ok}" = "false" ]; then
-        LOGW "Direct 127.0.0.1 connection check with new user failed. Adjusting pg_hba.conf..."
-        hba_file=$(su - postgres -c "psql -t -A -c 'SHOW hba_file;'" 2>/dev/null || sudo -u postgres psql -t -A -c 'SHOW hba_file;' 2>/dev/null || echo "")
+    run_psql_as_postgres "${pg_dbname}" <<SQL_GRANT
+GRANT ALL PRIVILEGES ON DATABASE "${_esc_db_ident}" TO "${_esc_user_ident}";
+ALTER DATABASE "${_esc_db_ident}" OWNER TO "${_esc_user_ident}";
+GRANT ALL ON SCHEMA public TO "${_esc_user_ident}";
+ALTER SCHEMA public OWNER TO "${_esc_user_ident}";
+SQL_GRANT
+
+    if ! test_pg_env_std "127.0.0.1" "${pg_port}" "${pg_dbname}" "${pg_user}" "${pg_pass}" "disable" "UTC" >/dev/null 2>&1; then
+        LOGW "Direct 127.0.0.1 connection check failed. Checking pg_hba.conf..."
+        hba_file=$(run_psql_as_postgres postgres -t -A -c "SHOW hba_file;" 2>/dev/null || echo "")
         if [ -f "${hba_file}" ]; then
-            if ! grep -q -E "^host[[:space:]]+all[[:space:]]+all[[:space:]]+127\.0\.0\.1/32" "${hba_file}"; then
-                echo "host    all             all             127.0.0.1/32            md5" >> "${hba_file}"
+            if ! grep -Eq '^host[[:space:]]+all[[:space:]]+all[[:space:]]+127\.0\.0\.1/32[[:space:]]+(md5|scram-sha-256)' "${hba_file}"; then
+                echo "host    all             all             127.0.0.1/32            scram-sha-256" >> "${hba_file}"
                 if command -v systemctl >/dev/null 2>&1; then
                     systemctl reload postgresql 2>/dev/null || systemctl restart postgresql 2>/dev/null || true
+                elif command -v rc-service >/dev/null 2>&1; then
+                    rc-service postgresql restart 2>/dev/null || true
                 fi
             fi
+        fi
+        if ! test_pg_env_std "127.0.0.1" "${pg_port}" "${pg_dbname}" "${pg_user}" "${pg_pass}" "disable" "UTC"; then
+            LOGE "PostgreSQL TCP authentication check failed. Please inspect pg_hba.conf / postgresql logs."
+            before_show_menu
+            return 1
         fi
     fi
 
@@ -2402,17 +2581,17 @@ XUI_DB_TIMEZONE=UTC
 EOF
     chmod 600 /etc/x-ui/x-ui.env
 
-    printf '%b\n' "\n${green}==================================================================${plain}"
-    printf '%b\n' "${green} PostgreSQL Server Installed & Configured Successfully!${plain}"
-    printf '%b\n' "${green}==================================================================${plain}"
-    printf '%b\n' "Host:     ${yellow}127.0.0.1${plain}"
-    printf '%b\n' "Port:     ${yellow}${pg_port}${plain}"
-    printf '%b\n' "Database: ${yellow}${pg_dbname}${plain}"
-    printf '%b\n' "User:     ${yellow}${pg_user}${plain}"
-    printf '%b\n' "Password: ${yellow}${pg_pass}${plain}"
-    printf '%b\n' "SSL Mode: ${yellow}disable${plain}"
-    printf '%b\n' "Env File: ${yellow}/etc/x-ui/x-ui.env${plain}"
-    printf '%b\n' "${green}==================================================================${plain}\n"
+    echo ""
+    ui_box_top "PostgreSQL Installed & Verified Successfully" "$green"
+    printf '%b\n' "${green}â”‚${plain}  Host:     ${yellow}${_val:-127.0.0.1}${plain}"
+    printf '%b\n' "${green}â”‚${plain}  Port:     ${yellow}${pg_port}${plain}"
+    printf '%b\n' "${green}â”‚${plain}  Database: ${yellow}${pg_dbname}${plain}"
+    printf '%b\n' "${green}â”‚${plain}  User:     ${yellow}${pg_user}${plain}"
+    printf '%b\n' "${green}â”‚${plain}  Password: ${yellow}${pg_pass}${plain}"
+    printf '%b\n' "${green}â”‚${plain}  SSL Mode: ${yellow}disable${plain}"
+    printf '%b\n' "${green}â”‚${plain}  Env File: ${yellow}/etc/x-ui/x-ui.env${plain}"
+    ui_box_bottom "$green"
+    echo ""
 
     LOGI "PostgreSQL configuration saved to /etc/x-ui/x-ui.env."
 
@@ -2425,8 +2604,11 @@ EOF
             ;;
         *)
             printf '%b\n' "${yellow}Migrating data from SQLite to PostgreSQL...${plain}"
-            /usr/local/x-ui/x-ui migrate sqlite-to-pg 2>/dev/null || x-ui migrate sqlite-to-pg 2>/dev/null || true
-            LOGI "Data migration from SQLite to PostgreSQL completed successfully!"
+            if run_db_migration sqlite-to-pg; then
+                LOGI "Data migration from SQLite to PostgreSQL completed successfully!"
+            else
+                LOGE "Data migration from SQLite to PostgreSQL FAILED! Review error above."
+            fi
             ;;
         esac
     fi
@@ -2434,35 +2616,43 @@ EOF
     restart_panel_prompt
 }
 
-database_menu() {
-    printf '%b\n' "
-╔────────────────────────────────────────────────╗
-│   ${green}Database Configuration (SQLite / PostgreSQL)${plain} │
-│   ${green}0.${plain} Return to Main Menu                       │
-│────────────────────────────────────────────────│
-│   ${green}1.${plain} Switch to SQLite (Default)                │
-│   ${green}2.${plain} Install & Setup PostgreSQL (Automated)    │
-│   ${green}3.${plain} Switch to PostgreSQL (Standard Parameters)│
-│   ${green}4.${plain} Switch to PostgreSQL (Custom DSN URL)     │
-│   ${green}5.${plain} Migrate Data (SQLite <-> PostgreSQL)      │
-│   ${green}6.${plain} View Current Database Configuration       │
-╚────────────────────────────────────────────────╝
-"
-    env_file="/etc/x-ui/x-ui.env"
-    current_db="SQLite (/etc/x-ui/x-ui.db)"
-    if [ -f "${env_file}" ]; then
-        . "${env_file}" 2>/dev/null || true
-        if [ "${XUI_DB_TYPE:-}" = "postgres" ] || [ "${XUI_DB_TYPE:-}" = "postgresql" ] || [ "${XUI_DB_TYPE:-}" = "pg" ]; then
-            if [ -n "${XUI_DB_POSTGRES_DSN:-}" ]; then
-                current_db="PostgreSQL (DSN: ${XUI_DB_POSTGRES_DSN})"
+prompt_sqlite_to_pg_migration() {
+    if [ -f "/etc/x-ui/x-ui.db" ] && [ -s "/etc/x-ui/x-ui.db" ]; then
+        printf '%b\n' "${yellow}Existing SQLite database found at /etc/x-ui/x-ui.db.${plain}"
+        prompt_read "Do you want to migrate all existing data to PostgreSQL? [Y/n]: " do_mig "Y"
+        case "${do_mig}" in
+        [Nn]*) ;;
+        *)
+            printf '%b\n' "${yellow}Migrating data from SQLite to PostgreSQL...${plain}"
+            if run_db_migration sqlite-to-pg; then
+                LOGI "Data migration from SQLite to PostgreSQL succeeded!"
             else
-                current_db="PostgreSQL (${XUI_DB_USER:-postgres}@${XUI_DB_HOST:-127.0.0.1}:${XUI_DB_PORT:-5432}/${XUI_DB_NAME:-xui})"
+                LOGE "SQLite -> PostgreSQL migration FAILED! Panel may start with empty/unmigrated PG DB unless fixed."
             fi
-        fi
+            ;;
+        esac
     fi
+}
+
+database_menu() {
+    echo ""
+    ui_box_top "Database Configuration (SQLite / PostgreSQL)"
+    ui_menu_item "0" "Return to Main Menu"
+    ui_box_rule
+    ui_menu_item "1" "Switch to SQLite (Default)"
+    ui_menu_item "2" "Install & Setup PostgreSQL (Automated)"
+    ui_menu_item "3" "Switch to PostgreSQL (Standard Parameters)"
+    ui_menu_item "4" "Switch to PostgreSQL (Custom DSN URL)"
+    ui_menu_item "5" "Migrate Data (SQLite <-> PostgreSQL)"
+    ui_menu_item "6" "View Current Database Configuration"
+    ui_menu_item "7" "Test Current PostgreSQL Connection"
+    ui_box_bottom
+    echo ""
+    env_file="/etc/x-ui/x-ui.env"
+    current_db=$(format_db_info)
     printf '%b\n' "Current Database: ${green}${current_db}${plain}\n"
 
-    prompt_read "Please enter your selection [0-6]: " db_choice ""
+    prompt_read "Please enter your selection [0-7]: " db_choice ""
     case "${db_choice}" in
     0)
         show_menu
@@ -2471,15 +2661,21 @@ database_menu() {
         case "${current_db}" in
             *PostgreSQL*)
                 printf '%b\n' "${yellow}You are currently using PostgreSQL.${plain}"
-                prompt_read "Do you want to export and migrate your PostgreSQL data to SQLite (/etc/x-ui/x-ui.db)? [Y/n]: " mig_choice "Y"
+                prompt_read "Export and migrate your PostgreSQL data to SQLite (/etc/x-ui/x-ui.db) before switching? [Y/n]: " mig_choice "Y"
                 case "${mig_choice}" in
                 [Nn]*)
-                    LOGI "Skipping data migration."
+                    LOGI "Skipping data export."
                     ;;
                 *)
                     printf '%b\n' "${yellow}Exporting PostgreSQL data to SQLite...${plain}"
-                    /usr/local/x-ui/x-ui migrate pg-to-sqlite 2>/dev/null || x-ui migrate pg-to-sqlite 2>/dev/null || true
-                    LOGI "PostgreSQL data successfully transferred to SQLite."
+                    if ! run_db_migration pg-to-sqlite; then
+                        LOGE "Export from PostgreSQL to SQLite FAILED!"
+                        prompt_read "Continue switching to SQLite anyway? [y/N]: " force_sw "N"
+                        case "${force_sw}" in
+                            [Yy]*) ;;
+                            *) database_menu; return ;;
+                        esac
+                    fi
                     ;;
                 esac
                 ;;
@@ -2505,6 +2701,16 @@ EOF
         prompt_read "SSL Mode (disable/require/verify-ca/verify-full) [disable]: " pg_sslmode "disable"
         prompt_read "Timezone [UTC]: " pg_tz "UTC"
 
+        LOGI "Testing PostgreSQL connection before applying configuration..."
+        if ! test_pg_env_std "${pg_host}" "${pg_port}" "${pg_dbname}" "${pg_user}" "${pg_pass}" "${pg_sslmode}" "${pg_tz}"; then
+            LOGE "Could not connect to PostgreSQL with these credentials."
+            prompt_read "Save configuration anyway? [y/N]: " save_anyway "N"
+            case "${save_anyway}" in
+                [Yy]*) ;;
+                *) database_menu; return ;;
+            esac
+        fi
+
         mkdir -p /etc/x-ui
         cat <<EOF > /etc/x-ui/x-ui.env
 XUI_DB_TYPE=postgres
@@ -2518,17 +2724,7 @@ XUI_DB_TIMEZONE=${pg_tz}
 EOF
         chmod 600 /etc/x-ui/x-ui.env
         LOGI "PostgreSQL configuration saved to /etc/x-ui/x-ui.env."
-        if [ -f "/etc/x-ui/x-ui.db" ] && [ -s "/etc/x-ui/x-ui.db" ]; then
-            printf '%b\n' "${yellow}Existing SQLite database found at /etc/x-ui/x-ui.db.${plain}"
-            prompt_read "Do you want to migrate your existing data to PostgreSQL? [Y/n]: " do_mig "Y"
-            case "${do_mig}" in
-            [Nn]*) ;;
-            *)
-                printf '%b\n' "${yellow}Migrating data from SQLite to PostgreSQL...${plain}"
-                /usr/local/x-ui/x-ui migrate sqlite-to-pg 2>/dev/null || x-ui migrate sqlite-to-pg 2>/dev/null || true
-                ;;
-            esac
-        fi
+        prompt_sqlite_to_pg_migration
         restart_panel_prompt
         ;;
     4)
@@ -2539,6 +2735,17 @@ EOF
             before_show_menu
             return
         fi
+
+        LOGI "Testing PostgreSQL DSN before applying configuration..."
+        if ! test_pg_env_dsn "${pg_dsn}"; then
+            LOGE "Could not connect to PostgreSQL using that DSN."
+            prompt_read "Save DSN configuration anyway? [y/N]: " save_anyway "N"
+            case "${save_anyway}" in
+                [Yy]*) ;;
+                *) database_menu; return ;;
+            esac
+        fi
+
         mkdir -p /etc/x-ui
         cat <<EOF > /etc/x-ui/x-ui.env
 XUI_DB_TYPE=postgres
@@ -2546,39 +2753,36 @@ XUI_DB_POSTGRES_DSN=${pg_dsn}
 EOF
         chmod 600 /etc/x-ui/x-ui.env
         LOGI "PostgreSQL DSN saved to /etc/x-ui/x-ui.env."
-        if [ -f "/etc/x-ui/x-ui.db" ] && [ -s "/etc/x-ui/x-ui.db" ]; then
-            printf '%b\n' "${yellow}Existing SQLite database found at /etc/x-ui/x-ui.db.${plain}"
-            prompt_read "Do you want to migrate your existing data to PostgreSQL? [Y/n]: " do_mig "Y"
-            case "${do_mig}" in
-            [Nn]*) ;;
-            *)
-                printf '%b\n' "${yellow}Migrating data from SQLite to PostgreSQL...${plain}"
-                /usr/local/x-ui/x-ui migrate sqlite-to-pg 2>/dev/null || x-ui migrate sqlite-to-pg 2>/dev/null || true
-                ;;
-            esac
-        fi
+        prompt_sqlite_to_pg_migration
         restart_panel_prompt
         ;;
     5)
-        printf '%b\n' "
-╔────────────────────────────────────────────────╗
-│   ${green}Migrate Database Data (SQLite <-> PostgreSQL)${plain}│
-│   ${green}0.${plain} Return to Database Menu                   │
-│────────────────────────────────────────────────│
-│   ${green}1.${plain} Migrate SQLite -> PostgreSQL (Load into PG) │
-│   ${green}2.${plain} Migrate PostgreSQL -> SQLite (Export to DB) │
-╚────────────────────────────────────────────────╝
-"
+        echo ""
+        ui_box_top "Migrate Database Data (SQLite <-> PostgreSQL)"
+        ui_menu_item "0" "Return to Database Menu"
+        ui_box_rule
+        ui_menu_item "1" "Migrate SQLite -> PostgreSQL (Load into PG)"
+        ui_menu_item "2" "Migrate PostgreSQL -> SQLite (Export to DB)"
+        ui_box_bottom
+        echo ""
         prompt_read "Please enter your selection [0-2]: " mig_sub ""
         case "${mig_sub}" in
         1)
             printf '%b\n' "${yellow}Migrating data from SQLite to PostgreSQL...${plain}"
-            /usr/local/x-ui/x-ui migrate sqlite-to-pg 2>/dev/null || x-ui migrate sqlite-to-pg 2>/dev/null || true
+            if run_db_migration sqlite-to-pg; then
+                LOGI "SQLite -> PostgreSQL migration succeeded!"
+            else
+                LOGE "SQLite -> PostgreSQL migration FAILED!"
+            fi
             before_show_menu
             ;;
         2)
             printf '%b\n' "${yellow}Exporting data from PostgreSQL to SQLite...${plain}"
-            /usr/local/x-ui/x-ui migrate pg-to-sqlite 2>/dev/null || x-ui migrate pg-to-sqlite 2>/dev/null || true
+            if run_db_migration pg-to-sqlite; then
+                LOGI "PostgreSQL -> SQLite export succeeded!"
+            else
+                LOGE "PostgreSQL -> SQLite export FAILED!"
+            fi
             before_show_menu
             ;;
         *)
@@ -2589,16 +2793,29 @@ EOF
     6)
         if [ -f "${env_file}" ]; then
             printf '%b\n' "${green}--- /etc/x-ui/x-ui.env ---${plain}"
-            cat "${env_file}"
+            awk -F'=' '/^XUI_DB_PASSWORD=/{print $1"=********"; next} {print}' "${env_file}"
             printf '%b\n' "${green}--------------------------${plain}"
         else
             printf '%b\n' "${yellow}No /etc/x-ui/x-ui.env found. Using default SQLite database (/etc/x-ui/x-ui.db).${plain}"
         fi
         before_show_menu
         ;;
+    7)
+        _bin=$(xui_bin)
+        if [ -n "$_bin" ]; then
+            if "$_bin" migrate test-pg; then
+                LOGI "PostgreSQL connection OK."
+            else
+                LOGE "PostgreSQL connection test failed."
+            fi
+        else
+            LOGE "x-ui binary not found."
+        fi
+        before_show_menu
+        ;;
     *)
         LOGE "Invalid selection!"
-        show_menu
+        database_menu
         ;;
     esac
 }
@@ -2616,227 +2833,456 @@ restart_panel_prompt() {
     esac
 }
 
+# ---------------------------------------------------------------------------
+# Remote Node Agent Service Discovery & Control (multi-port + legacy aware)
+# ---------------------------------------------------------------------------
+
+discover_node_services() {
+    {
+        for _f in /etc/systemd/system/x-ui-node*.service; do
+            [ -f "$_f" ] && basename "$_f" .service
+        done
+        for _f in /etc/init.d/x-ui-node*; do
+            [ -f "$_f" ] && basename "$_f"
+        done
+        for _f in /etc/x-ui/x-ui-node*.env; do
+            [ -f "$_f" ] && basename "$_f" .env
+        done
+    } | sort -u
+}
+
+node_env_of() {
+    _svc="$1"
+    if [ -f "/etc/x-ui/${_svc}.env" ]; then
+        printf '%s\n' "/etc/x-ui/${_svc}.env"
+    fi
+}
+
+node_port_of() {
+    _svc="$1"
+    _ef=$(node_env_of "$_svc")
+    _p=""
+    [ -n "$_ef" ] && _p=$(read_env_val "$_ef" "XUI_NODE_PORT")
+    if [ -z "$_p" ]; then
+        case "$_svc" in
+            x-ui-node-*) _p="${_svc#x-ui-node-}" ;;
+            *) _p="62050" ;;
+        esac
+    fi
+    printf '%s\n' "$_p"
+}
+
+node_data_dir_of() {
+    _svc="$1"
+    _ef=$(node_env_of "$_svc")
+    _d=""
+    [ -n "$_ef" ] && _d=$(read_env_val "$_ef" "XUI_NODE_DATA_DIR")
+    if [ -z "$_d" ]; then
+        case "$_svc" in
+            x-ui-node-*) _d="/etc/x-ui/node-${_svc#x-ui-node-}" ;;
+            *) _d="/etc/x-ui/node" ;;
+        esac
+    fi
+    printf '%s\n' "$_d"
+}
+
+node_list_table() {
+    _svcs=$(discover_node_services)
+    if [ -z "$_svcs" ]; then
+        LOGW "No TX-UI remote node services installed on this server."
+        return 1
+    fi
+    printf '%b\n' "${green}TX-UI Remote Node Services:${plain}"
+    printf '  %-4s %-20s %-7s %-12s %-10s %s\n' "#" "SERVICE" "PORT" "STATE" "AUTOSTART" "DATA DIR"
+    _i=1
+    for _svc in $_svcs; do
+        _p=$(node_port_of "$_svc")
+        _d=$(node_data_dir_of "$_svc")
+        svc_status "$_svc"
+        case $? in
+            0) _st="${green}Running${plain}    " ;;
+            1) _st="${yellow}Stopped${plain}    " ;;
+            *) _st="${red}MissingSvc${plain} " ;;
+        esac
+        if svc_enabled "$_svc"; then
+            _en="${green}Enabled${plain} "
+        else
+            _en="${red}Disabled${plain}"
+        fi
+        printf '  %-4s %-20s %-7s %b %b %s\n' "$_i" "$_svc" "$_p" "$_st" "$_en" "$_d"
+        _i=$(( _i + 1 ))
+    done
+    return 0
+}
+
+# Resolve target node service(s): accepts port ("62050"), service name ("x-ui-node-62050"), "all", or interactive pick
+node_resolve_targets() {
+    _spec="${1:-}"
+    _allow_all="${2:-1}"
+    _interactive="${3:-0}"
+    _svcs=$(discover_node_services)
+    if [ -z "$_svcs" ]; then
+        return 1
+    fi
+
+    if [ "$_spec" = "all" ] && [ "$_allow_all" -eq 1 ]; then
+        printf '%s\n' "$_svcs"
+        return 0
+    fi
+
+    if [ -n "$_spec" ]; then
+        for _svc in $_svcs; do
+            _p=$(node_port_of "$_svc")
+            if [ "$_svc" = "$_spec" ] || [ "$_svc" = "x-ui-node-${_spec}" ] || [ "$_p" = "$_spec" ]; then
+                printf '%s\n' "$_svc"
+                return 0
+            fi
+        done
+        LOGE "No installed node service matching '${_spec}'."
+        return 1
+    fi
+
+    _cnt=$(printf '%s\n' "$_svcs" | wc -l)
+    if [ "$_cnt" -eq 1 ]; then
+        printf '%s\n' "$_svcs"
+        return 0
+    fi
+
+    if [ "$_interactive" -eq 1 ]; then
+        node_list_table >&2
+        if [ "$_allow_all" -eq 1 ]; then
+            prompt_read "Enter node number, port, or 'all': " _pick ""
+        else
+            prompt_read "Enter node number or port: " _pick ""
+        fi
+        [ -z "$_pick" ] && return 1
+        if [ "$_pick" = "all" ] && [ "$_allow_all" -eq 1 ]; then
+            printf '%s\n' "$_svcs"
+            return 0
+        fi
+        if printf '%s\n' "$_pick" | grep -Eq '^[0-9]+$' && [ "$_pick" -ge 1 ] && [ "$_pick" -le "$_cnt" ]; then
+            printf '%s\n' "$_svcs" | sed -n "${_pick}p"
+            return 0
+        fi
+        node_resolve_targets "$_pick" "$_allow_all" 0
+        return $?
+    fi
+
+    LOGE "Multiple node services found. Please specify a port (e.g. 62050) or 'all':"
+    node_list_table >&2
+    return 1
+}
+
+node_show_logs() {
+    _svc="$1"
+    _lines="${2:-80}"
+    _dd=$(node_data_dir_of "$_svc")
+    _xray_log="${_dd}/xray-error.log"
+    _init=$(detect_init_system)
+
+    if [ -f "$_xray_log" ] && [ -s "$_xray_log" ]; then
+        printf '%b\n' "${green}=== Xray Error Log (${_xray_log}) ===${plain}"
+        tail -n "$_lines" "$_xray_log"
+        printf '\n'
+    fi
+
+    printf '%b\n' "${green}=== Node Agent Service Log (${_svc}) ===${plain}"
+    if command -v journalctl >/dev/null 2>&1 && [ "$_init" = "systemd" ]; then
+        journalctl -u "$_svc" -e --no-pager -n "$_lines"
+    elif command -v logread >/dev/null 2>&1; then
+        logread | grep -E "${_svc}|node agent|xray" | tail -n "$_lines"
+    else
+        LOGW "No journalctl or logread available for service logs."
+    fi
+}
+
+node_show_info() {
+    _svc="$1"
+    _ef=$(node_env_of "$_svc")
+    _p=$(node_port_of "$_svc")
+    _dd=$(node_data_dir_of "$_svc")
+    _cert=$([ -n "$_ef" ] && read_env_val "$_ef" "XUI_NODE_CERT")
+    _key=$([ -n "$_ef" ] && read_env_val "$_ef" "XUI_NODE_KEY")
+    _listen=$([ -n "$_ef" ] && read_env_val "$_ef" "XUI_NODE_LISTEN")
+    printf '%b\n' "${green}--- Node Service: ${_svc} ---${plain}"
+    printf '  Service:    %s\n' "$_svc"
+    printf '  Listen:     %s:%s\n' "${_listen:-0.0.0.0}" "$_p"
+    printf '  Env File:   %s\n' "${_ef:-not found}"
+    printf '  Data Dir:   %s\n' "$_dd"
+    printf '  Cert Path:  %s\n' "${_cert:-${_dd}/node.crt}"
+    printf '  Key Path:   %s\n' "${_key:-${_dd}/node.key}"
+    if [ -f "${_dd}/xray-error.log" ]; then
+        printf '  Xray Log:   %s\n' "${_dd}/xray-error.log"
+    fi
+}
+
+node_uninstall_service() {
+    _svc="$1"
+    _dd=$(node_data_dir_of "$_svc")
+    _ef=$(node_env_of "$_svc")
+    confirm "Are you sure you want to uninstall node service '${_svc}'?" "n" || return 0
+
+    svc_action stop "$_svc" 2>/dev/null || true
+    svc_action disable "$_svc" 2>/dev/null || true
+
+    rm -f "/etc/systemd/system/${_svc}.service" "/etc/init.d/${_svc}" /etc/rc.d/*"${_svc}"* "${_ef}" 2>/dev/null || true
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl reset-failed "$_svc" 2>/dev/null || true
+    fi
+
+    if [ -d "$_dd" ]; then
+        confirm "Also remove node data directory '${_dd}' (certs, state, logs)?" "n" && rm -rf "$_dd"
+    fi
+    LOGI "Node service '${_svc}' removed."
+}
+
+node_exec_targets() {
+    _act="$1"
+    _spec="${2:-}"
+    _interactive="${3:-0}"
+    _allow_all=1
+    case "$_act" in
+        log|logs|info|uninstall|remove) _allow_all=0 ;;
+    esac
+
+    _targets=$(node_resolve_targets "$_spec" "$_allow_all" "$_interactive") || return 1
+    for _svc in $_targets; do
+        case "$_act" in
+            start|stop|restart|enable|disable)
+                if svc_action "$_act" "$_svc"; then
+                    LOGI "${_svc}: ${_act} succeeded."
+                else
+                    LOGE "${_svc}: ${_act} failed."
+                fi
+                ;;
+            status)
+                _init=$(detect_init_system)
+                if [ "$_init" = "systemd" ]; then
+                    systemctl status "$_svc" -l --no-pager 2>/dev/null || true
+                else
+                    svc_status "$_svc"
+                    case $? in
+                        0) LOGI "${_svc}: Running (port $(node_port_of "$_svc"))" ;;
+                        1) LOGW "${_svc}: Stopped (port $(node_port_of "$_svc"))" ;;
+                        *) LOGE "${_svc}: Not installed cleanly" ;;
+                    esac
+                fi
+                ;;
+            log|logs)
+                node_show_logs "$_svc" "${4:-80}"
+                ;;
+            info)
+                node_show_info "$_svc"
+                ;;
+            uninstall|remove)
+                node_uninstall_service "$_svc"
+                ;;
+        esac
+    done
+}
+
+node_menu() {
+    echo ""
+    ui_box_top "TX-UI Remote Node Agent Management"
+    ui_menu_item "0" "Return to Main Menu"
+    ui_box_rule
+    ui_menu_item "1" "List All Installed Node Services"
+    ui_menu_item "2" "Start Node Service"
+    ui_menu_item "3" "Stop Node Service"
+    ui_menu_item "4" "Restart Node Service"
+    ui_menu_item "5" "Check Node Service Status"
+    ui_menu_item "6" "Enable Node Autostart"
+    ui_menu_item "7" "Disable Node Autostart"
+    ui_menu_item "8" "View Node & Xray Logs"
+    ui_menu_item "9" "View Node Config & Paths"
+    ui_menu_item "10" "Uninstall a Node Service"
+    ui_box_bottom
+    echo ""
+    node_list_table || true
+    echo ""
+    prompt_read "Please enter your selection [0-10]: " n_choice ""
+    case "$n_choice" in
+        0) show_menu ;;
+        1) node_list_table || true; before_show_menu ;;
+        2) node_exec_targets start "" 1; before_show_menu ;;
+        3) node_exec_targets stop "" 1; before_show_menu ;;
+        4) node_exec_targets restart "" 1; before_show_menu ;;
+        5) node_exec_targets status "" 1; before_show_menu ;;
+        6) node_exec_targets enable "" 1; before_show_menu ;;
+        7) node_exec_targets disable "" 1; before_show_menu ;;
+        8) node_exec_targets log "" 1; before_show_menu ;;
+        9) node_exec_targets info "" 1; before_show_menu ;;
+        10) node_exec_targets uninstall "" 1; before_show_menu ;;
+        *) LOGE "Invalid selection!"; node_menu ;;
+    esac
+}
+
+node_cli() {
+    shift || true
+    _sub="${1:-}"
+    case "$_sub" in
+        -* )
+            _bin=$(xui_bin) || { LOGE "x-ui binary not found at /usr/local/x-ui/x-ui"; exit 1; }
+            exec "$_bin" node "$@"
+            ;;
+        "" | "menu")
+            if [ -t 0 ] || [ -r /dev/tty ]; then
+                node_menu
+            else
+                node_list_table
+            fi
+            ;;
+        "list" | "ls")
+            node_list_table
+            ;;
+        "start" | "stop" | "restart" | "enable" | "disable" | "status" | "info" | "uninstall" | "remove")
+            node_exec_targets "$_sub" "${2:-}" 0
+            ;;
+        "log" | "logs")
+            node_exec_targets log "${2:-}" 0 "${3:-80}"
+            ;;
+        *)
+            printf '%b\n' "Usage: x-ui node {menu|list|status|start|stop|restart|enable|disable|log|info|uninstall} [port|service|all]"
+            printf '%b\n' "   Or: x-ui node --port <port> --token <token> ... (run agent directly)"
+            return 1
+            ;;
+    esac
+}
+
 show_usage() {
-    printf '%b\n' "┌───────────────────────────────────────────────────────┐
-│  ${blue}x-ui control menu usages (subcommands):${plain}              │
-│                                                       │
-│  ${blue}x-ui${plain}              - Admin Management Script          │
-│  ${blue}x-ui start${plain}        - Start                            │
-│  ${blue}x-ui stop${plain}         - Stop                             │
-│  ${blue}x-ui restart${plain}      - Restart                          │
-│  ${blue}x-ui status${plain}       - Current Status                   │
-│  ${blue}x-ui settings${plain}     - Current Settings                 │
-│  ${blue}x-ui database${plain}     - Database Configuration (SQLite/PG)│
-│  ${blue}x-ui postgres${plain}     - Auto Install & Setup PostgreSQL   │
-│  ${blue}x-ui migrate-to-pg${plain} - Migrate Data: SQLite -> PostgreSQL │
-│  ${blue}x-ui migrate-to-sqlite${plain} - Migrate Data: PostgreSQL -> SQLite │
-│  ${blue}x-ui reset${plain}        - Factory Reset (All Data & Settings)│
-│  ${blue}x-ui enable${plain}       - Enable Autostart on OS Startup   │
-│  ${blue}x-ui disable${plain}      - Disable Autostart on OS Startup  │
-│  ${blue}x-ui log${plain}          - Check logs                       │
-│  ${blue}x-ui banlog${plain}       - Check Fail2ban ban logs          │
-│  ${blue}x-ui update${plain}       - Update                           │
-│  ${blue}x-ui legacy${plain}       - legacy version                   │
-│  ${blue}x-ui install${plain}      - Install                          │
-│  ${blue}x-ui uninstall${plain}    - Uninstall                        │
-└───────────────────────────────────────────────────────┘"
+    echo ""
+    ui_box_top "TX-UI Control CLI Usage (Subcommands)"
+    ui_kv_item "x-ui" "Interactive Management Menu"
+    ui_kv_item "x-ui start|stop" "Panel Service Control"
+    ui_kv_item "x-ui restart|status" "Restart & Service Status"
+    ui_kv_item "x-ui enable|disable" "Autostart Control"
+    ui_kv_item "x-ui settings" "View Current Panel Settings"
+    ui_kv_item "x-ui node [cmd]" "Remote Node Service Control"
+    ui_kv_item "x-ui database|pg" "Database & PostgreSQL Menu"
+    ui_kv_item "x-ui migrate [cmd]" "sqlite-to-pg / pg-to-sqlite"
+    ui_kv_item "x-ui migrate test-pg" "Verify PG Connectivity"
+    ui_kv_item "x-ui reset" "Factory Reset Panel Data"
+    ui_kv_item "x-ui log|banlog" "Panel & Fail2ban Logs"
+    ui_kv_item "x-ui update|legacy" "Update or Switch Version"
+    ui_kv_item "x-ui install|uninst" "Install or Uninstall Panel"
+    ui_box_bottom
+    echo ""
 }
 
 show_menu() {
-    printf '%b\n' "
-╔────────────────────────────────────────────────╗
-│   ${green}TX-UI Panel Management Script${plain}                │
-│   ${green}0.${plain} Exit Script                               │
-│────────────────────────────────────────────────│
-│   ${green}1.${plain} Install                                   │
-│   ${green}2.${plain} Update                                    │
-│   ${green}3.${plain} Update Menu                               │
-│   ${green}4.${plain} Legacy Version                            │
-│   ${green}5.${plain} Uninstall                                 │
-│────────────────────────────────────────────────│
-│   ${green}6.${plain} Reset Username & Password & Secret Token  │
-│   ${green}7.${plain} Reset Web Base Path                       │
-│   ${green}8.${plain} Reset Settings                            │
-│   ${green}9.${plain} Change Port                               │
-│  ${green}10.${plain} View Current Settings                     │
-│────────────────────────────────────────────────│
-│  ${green}11.${plain} Start                                     │
-│  ${green}12.${plain} Stop                                      │
-│  ${green}13.${plain} Restart                                   │
-│  ${green}14.${plain} Check Status                              │
-│  ${green}15.${plain} Logs Management                           │
-│────────────────────────────────────────────────│
-│  ${green}16.${plain} Enable Autostart                          │
-│  ${green}17.${plain} Disable Autostart                         │
-│────────────────────────────────────────────────│
-│  ${green}18.${plain} SSL Certificate Management                │
-│  ${green}19.${plain} Cloudflare SSL Certificate                │
-│  ${green}20.${plain} IP Limit Management                       │
-│  ${green}21.${plain} Firewall Management                       │
-│  ${green}22.${plain} SSH Port Forwarding Management            │
-│────────────────────────────────────────────────│
-│  ${green}23.${plain} Enable BBR                                │
-│  ${green}24.${plain} Update Geo Files                          │
-│  ${green}25.${plain} Speedtest by Ookla                        │
-│  ${green}26.${plain} Theme Management                          │
-│  ${green}27.${plain} Database Configuration (SQLite/PG)        │
-│  ${green}28.${plain} Factory Reset (Reset All Data & Settings) │
-╚────────────────────────────────────────────────╝
-"
+    echo ""
+    ui_box_top "TX-UI Panel Management Menu"
+    ui_menu_item "0" "Exit Script"
+    ui_box_rule
+    ui_menu_item "1" "Install"
+    ui_menu_item "2" "Update"
+    ui_menu_item "3" "Update Menu"
+    ui_menu_item "4" "Legacy Version"
+    ui_menu_item "5" "Uninstall"
+    ui_box_rule
+    ui_menu_item "6" "Reset Username & Password & Secret Token"
+    ui_menu_item "7" "Reset Web Base Path"
+    ui_menu_item "8" "Reset Settings"
+    ui_menu_item "9" "Change Port"
+    ui_menu_item "10" "View Current Settings"
+    ui_box_rule
+    ui_menu_item "11" "Start"
+    ui_menu_item "12" "Stop"
+    ui_menu_item "13" "Restart"
+    ui_menu_item "14" "Check Status"
+    ui_menu_item "15" "Logs Management"
+    ui_box_rule
+    ui_menu_item "16" "Enable Autostart"
+    ui_menu_item "17" "Disable Autostart"
+    ui_box_rule
+    ui_menu_item "18" "SSL Certificate Management"
+    ui_menu_item "19" "Cloudflare SSL Certificate"
+    ui_menu_item "20" "IP Limit Management"
+    ui_menu_item "21" "Firewall Management"
+    ui_menu_item "22" "SSH Port Forwarding Management"
+    ui_box_rule
+    ui_menu_item "23" "Enable BBR"
+    ui_menu_item "24" "Update Geo Files"
+    ui_menu_item "25" "Speedtest by Ookla"
+    ui_menu_item "26" "Theme Management"
+    ui_menu_item "27" "Database Configuration (SQLite/PG)"
+    ui_menu_item "28" "Factory Reset (Reset All Data & Settings)"
+    ui_menu_item "29" "Remote Node Agent Management"
+    ui_box_bottom
+    echo ""
     show_status
     echo ""
-    prompt_read "Please enter your selection [0-28]: " num ""
+    prompt_read "Please enter your selection [0-29]: " num ""
 
     case "${num}" in
-    0)
-        exit 0
-        ;;
-    1)
-        check_uninstall && install
-        ;;
-    2)
-        check_install && update
-        ;;
-    3)
-        check_install && update_menu
-        ;;
-    4)
-        check_install && legacy_version
-        ;;
-    5)
-        check_install && uninstall
-        ;;
-    6)
-        check_install && reset_user
-        ;;
-    7)
-        check_install && reset_webbasepath
-        ;;
-    8)
-        check_install && reset_config
-        ;;
-    9)
-        check_install && set_port
-        ;;
-    10)
-        check_install && check_config
-        ;;
-    11)
-        check_install && start
-        ;;
-    12)
-        check_install && stop
-        ;;
-    13)
-        check_install && restart
-        ;;
-    14)
-        check_install && status
-        ;;
-    15)
-        check_install && show_log
-        ;;
-    16)
-        check_install && enable
-        ;;
-    17)
-        check_install && disable
-        ;;
-    18)
-        ssl_cert_issue_main
-        ;;
-    19)
-        ssl_cert_issue_CF
-        ;;
-    20)
-        iplimit_main
-        ;;
-    21)
-        firewall_menu
-        ;;
-    22)
-        SSH_port_forwarding
-        ;;
-    23)
-        bbr_menu
-        ;;
-    24)
-        update_geo
-        ;;
-    25)
-        run_speedtest
-        ;;
-    26)
-        run_remote_script "https://raw.githubusercontent.com/Incognito-Coder/tx-themehub/master/install.sh"
-        ;;
-    27)
-        check_install && database_menu
-        ;;
-    28)
-        check_install && factory_reset
-        ;;
-    *)
-        LOGE "Please enter the correct number [0-28]"
-        ;;
+    0) exit 0 ;;
+    1) check_uninstall && install ;;
+    2) check_install && update ;;
+    3) check_install && update_menu ;;
+    4) check_install && legacy_version ;;
+    5) check_install && uninstall ;;
+    6) check_install && reset_user ;;
+    7) check_install && reset_webbasepath ;;
+    8) check_install && reset_config ;;
+    9) check_install && set_port ;;
+    10) check_install && check_config ;;
+    11) check_install && start ;;
+    12) check_install && stop ;;
+    13) check_install && restart ;;
+    14) check_install && status ;;
+    15) check_install && show_log ;;
+    16) check_install && enable ;;
+    17) check_install && disable ;;
+    18) ssl_cert_issue_main ;;
+    19) ssl_cert_issue_CF ;;
+    20) iplimit_main ;;
+    21) firewall_menu ;;
+    22) SSH_port_forwarding ;;
+    23) bbr_menu ;;
+    24) update_geo ;;
+    25) run_speedtest ;;
+    26) run_remote_script "https://raw.githubusercontent.com/Incognito-Coder/tx-themehub/master/install.sh" ;;
+    27) check_install && database_menu ;;
+    28) check_install && factory_reset ;;
+    29) node_menu ;;
+    *) LOGE "Please enter the correct number [0-29]" ;;
     esac
 }
 
 if [ $# -gt 0 ]; then
     case "$1" in
-    "start")
-        check_install 0 && start 0
+    "start") check_install 0 && start 0 ;;
+    "stop") check_install 0 && stop 0 ;;
+    "restart") check_install 0 && restart 0 ;;
+    "status") check_install 0 && status 0 ;;
+    "settings") check_install 0 && check_config 0 ;;
+    "node") node_cli "$@" ;;
+    "database" | "db") check_install 0 && database_menu ;;
+    "postgres" | "pg" | "pg-install") check_install 0 && install_postgresql ;;
+    "migrate")
+        _bin=$(xui_bin) || { LOGE "x-ui binary not found"; exit 1; }
+        case "${2:-}" in
+            "sqlite-to-pg"|"to-pg"|"to-postgres"|"pg-to-sqlite"|"to-sqlite")
+                run_db_migration "$2"
+                ;;
+            *)
+                shift
+                "$_bin" migrate "$@"
+                ;;
+        esac
         ;;
-    "stop")
-        check_install 0 && stop 0
-        ;;
-    "restart")
-        check_install 0 && restart 0
-        ;;
-    "status")
-        check_install 0 && status 0
-        ;;
-    "settings")
-        check_install 0 && check_config 0
-        ;;
-    "database" | "db")
-        check_install 0 && database_menu
-        ;;
-    "postgres" | "pg" | "pg-install")
-        check_install 0 && install_postgresql
-        ;;
-    "migrate-to-pg" | "sqlite-to-pg")
-        check_install 0 && (/usr/local/x-ui/x-ui migrate sqlite-to-pg || x-ui migrate sqlite-to-pg)
-        ;;
-    "migrate-to-sqlite" | "pg-to-sqlite")
-        check_install 0 && (/usr/local/x-ui/x-ui migrate pg-to-sqlite || x-ui migrate pg-to-sqlite)
-        ;;
-    "reset" | "factory-reset")
-        check_install 0 && factory_reset 0
-        ;;
-    "enable")
-        check_install 0 && enable 0
-        ;;
-    "disable")
-        check_install 0 && disable 0
-        ;;
-    "log")
-        check_install 0 && show_log 0
-        ;;
-    "banlog")
-        check_install 0 && show_banlog 0
-        ;;
-    "update")
-        check_install 0 && update 0
-        ;;
-    "legacy")
-        check_install 0 && legacy_version 0
-        ;;
-    "install")
-        check_uninstall 0 && install 0
-        ;;
-    "uninstall")
-        check_install 0 && uninstall 0
-        ;;
+    "migrate-to-pg" | "sqlite-to-pg") run_db_migration sqlite-to-pg ;;
+    "migrate-to-sqlite" | "pg-to-sqlite") run_db_migration pg-to-sqlite ;;
+    "reset" | "factory-reset") check_install 0 && factory_reset 0 ;;
+    "enable") check_install 0 && enable 0 ;;
+    "disable") check_install 0 && disable 0 ;;
+    "log") check_install 0 && show_log 0 ;;
+    "banlog") check_install 0 && show_banlog 0 ;;
+    "update") check_install 0 && update 0 ;;
+    "legacy") check_install 0 && legacy_version 0 ;;
+    "install") check_uninstall 0 && install 0 ;;
+    "uninstall") check_install 0 && uninstall 0 ;;
     *) show_usage ;;
     esac
 else

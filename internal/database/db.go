@@ -2,6 +2,7 @@ package database
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -33,8 +34,9 @@ const (
 	defaultSecret   = ""
 )
 
-func initModels() error {
-	models := []interface{}{
+// allModels returns every persistent database model in schema dependency order.
+func allModels() []interface{} {
+	return []interface{}{
 		&model.User{},
 		&model.Inbound{},
 		&model.OutboundTraffics{},
@@ -47,8 +49,11 @@ func initModels() error {
 		&model.ClientDevice{},
 		&model.Node{},
 	}
-	for _, model := range models {
-		if err := db.AutoMigrate(model); err != nil {
+}
+
+func initModels() error {
+	for _, m := range allModels() {
+		if err := db.AutoMigrate(m); err != nil {
 			log.Printf("Error auto migrating model: %v", err)
 			return err
 		}
@@ -294,4 +299,24 @@ func Checkpoint() error {
 
 func IsPostgres() bool {
 	return config.GetDBType() == config.DBTypePostgres
+}
+
+// TestPostgresConnection verifies that the configured PostgreSQL DSN accepts connections cleanly.
+func TestPostgresConnection() error {
+	if config.GetDBType() != config.DBTypePostgres {
+		return fmt.Errorf("current configuration is not set to PostgreSQL (XUI_DB_TYPE=%q)", os.Getenv("XUI_DB_TYPE"))
+	}
+	testDB, err := gorm.Open(postgres.Open(config.GetPostgresDSN()), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		return err
+	}
+	sqlDB, err := testDB.DB()
+	if err != nil {
+		return err
+	}
+	defer sqlDB.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return sqlDB.PingContext(ctx)
 }

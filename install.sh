@@ -58,10 +58,10 @@ fi
 if [ -f /etc/openwrt_release ] || [ "${release}" = "openwrt" ] || [ "${release}" = "immortalwrt" ] || [ "${release}" = "lede" ] || grep -qiE "openwrt|immortalwrt|lede" /etc/os-release /usr/lib/os-release 2>/dev/null; then
     release="openwrt"
 elif [ -z "${release}" ]; then
-    echo "Failed to check the system OS, please contact the author!" >&2
+    LOGE "Failed to detect the system OS, please check /etc/os-release." >&2
     exit 1
 fi
-echo "The OS release is: $release"
+LOGI "Detected OS: ${release}"
 
 detect_libc() {
     if [ -f /etc/openwrt_release ] || ls /lib/ld-musl-*.so* >/dev/null 2>&1; then
@@ -75,16 +75,22 @@ detect_libc() {
     echo "glibc"
 }
 
+_CACHED_INIT_SYSTEM=""
 detect_init_system() {
-    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system -o -d /etc/systemd/system ]; then
-        echo "systemd"
-    elif [ "$release" = "openwrt" ] || [ -f /etc/rc.common ]; then
-        echo "procd"
-    elif command -v rc-service >/dev/null 2>&1; then
-        echo "openrc"
-    else
-        echo "unknown"
+    if [ -n "$_CACHED_INIT_SYSTEM" ]; then
+        printf '%s\n' "$_CACHED_INIT_SYSTEM"
+        return 0
     fi
+    if command -v systemctl >/dev/null 2>&1 && { [ -d /run/systemd/system ] || [ -d /etc/systemd/system ]; }; then
+        _CACHED_INIT_SYSTEM="systemd"
+    elif [ "$release" = "openwrt" ] || [ -f /etc/rc.common ]; then
+        _CACHED_INIT_SYSTEM="procd"
+    elif command -v rc-service >/dev/null 2>&1; then
+        _CACHED_INIT_SYSTEM="openrc"
+    else
+        _CACHED_INIT_SYSTEM="unknown"
+    fi
+    printf '%s\n' "$_CACHED_INIT_SYSTEM"
 }
 
 # Inspect ELF byte 5 (EI_DATA) to distinguish big-endian vs little-endian MIPS kernels
@@ -397,9 +403,10 @@ svc_enable_and_start() {
 }
 
 config_after_install() {
-    existing_hasDefaultCredential=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'hasDefaultCredential: .+' | awk '{print $2}')
-    existing_webBasePath=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'webBasePath: .+' | awk '{print $2}')
-    existing_port=$(/usr/local/x-ui/x-ui setting -show true | grep -Eo 'port: .+' | awk '{print $2}')
+    _show_out=$(/usr/local/x-ui/x-ui setting -show true 2>/dev/null || true)
+    existing_hasDefaultCredential=$(printf '%s\n' "$_show_out" | awk '/^hasDefaultCredential:/ {print $2; exit}')
+    existing_webBasePath=$(printf '%s\n' "$_show_out" | awk '/^webBasePath:/ {print $2; exit}')
+    existing_port=$(printf '%s\n' "$_show_out" | awk '/^port:/ {print $2; exit}')
 
     if [ "${#existing_webBasePath}" -lt 4 ]; then
         if [ "$existing_hasDefaultCredential" = "true" ]; then
@@ -689,8 +696,10 @@ install_x_ui() {
     fi
     chmod +x bin/mtg* 2>/dev/null || true
 
-    # Install management CLI script
-    if ! download_file "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/main/x-ui.sh" /usr/bin/x-ui; then
+    # Install management CLI script (prefer bundled script for versioned installs, fetch main on latest with local fallback)
+    if [ $# -gt 0 ] && [ -f /usr/local/x-ui/x-ui.sh ]; then
+        cp -f /usr/local/x-ui/x-ui.sh /usr/bin/x-ui
+    elif ! download_file "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/main/x-ui.sh" /usr/bin/x-ui; then
         if [ -f /usr/local/x-ui/x-ui.sh ]; then
             cp -f /usr/local/x-ui/x-ui.sh /usr/bin/x-ui
         fi
@@ -702,31 +711,29 @@ install_x_ui() {
     config_after_install
     svc_enable_and_start
 
-    printf '%b\n' "${green}tx-ui ${tag_version}${plain} installation finished, it is running now...\n"
+    printf '%b\n' "\n${green}tx-ui ${tag_version}${plain} installed and running.\n"
     if [ "$release" = "openwrt" ]; then
-        printf '%b\n' "${yellow}OpenWrt note: Service installed as /etc/init.d/x-ui (procd). Remember to allow the panel/inbound ports in OpenWrt Firewall (Network -> Firewall -> Traffic Rules, or 'x-ui' -> option 21).${plain}\n"
+        LOGW "OpenWrt note: Service installed as /etc/init.d/x-ui (procd). Allow panel/inbound ports in Network -> Firewall -> Traffic Rules (or 'x-ui' -> option 21)."
+        echo ""
     fi
 
-    printf '%b\n' "┌───────────────────────────────────────────────────────┐"
-    printf '%b\n' "│  ${blue}tx-ui / x-ui control menu usages (subcommands):${plain}      │"
-    printf '%b\n' "│                                                       │"
-    printf '%b\n' "│  ${blue}tx-ui / x-ui${plain}      - Admin Management Script          │"
-    printf '%b\n' "│  ${blue}x-ui start${plain}        - Start                            │"
-    printf '%b\n' "│  ${blue}x-ui stop${plain}         - Stop                             │"
-    printf '%b\n' "│  ${blue}x-ui restart${plain}      - Restart                          │"
-    printf '%b\n' "│  ${blue}x-ui status${plain}       - Current Status                   │"
-    printf '%b\n' "│  ${blue}x-ui settings${plain}     - Current Settings                 │"
-    printf '%b\n' "│  ${blue}x-ui enable${plain}       - Enable Autostart on OS Startup   │"
-    printf '%b\n' "│  ${blue}x-ui disable${plain}      - Disable Autostart on OS Startup  │"
-    printf '%b\n' "│  ${blue}x-ui log${plain}          - Check logs                       │"
-    printf '%b\n' "│  ${blue}x-ui banlog${plain}       - Check Fail2ban ban logs          │"
-    printf '%b\n' "│  ${blue}x-ui update${plain}       - Update                           │"
-    printf '%b\n' "│  ${blue}x-ui legacy${plain}       - Legacy version                   │"
-    printf '%b\n' "│  ${blue}x-ui install${plain}      - Install                          │"
-    printf '%b\n' "│  ${blue}x-ui uninstall${plain}    - Uninstall                        │"
-    printf '%b\n' "└───────────────────────────────────────────────────────┘"
+    ui_box_top "TX-UI Control CLI Usage (Subcommands)"
+    ui_kv_item "tx-ui / x-ui" "Interactive Management Menu"
+    ui_kv_item "x-ui start|stop" "Panel Service Control"
+    ui_kv_item "x-ui restart|status" "Restart & Service Status"
+    ui_kv_item "x-ui settings" "View Current Settings"
+    ui_kv_item "x-ui node [cmd]" "Remote Node Agent Control"
+    ui_kv_item "x-ui database|migrate" "DB Engine & SQLite/PG"
+    ui_kv_item "x-ui enable|disable" "Autostart Control"
+    ui_kv_item "x-ui log|banlog" "Panel & Fail2ban Logs"
+    ui_kv_item "x-ui update|legacy" "Upgrade / Switch Version"
+    ui_kv_item "x-ui install|uninst" "Install / Uninstall"
+    ui_box_bottom
+    echo ""
 }
 
-printf '%b\n' "${green}Running...${plain}"
+echo ""
+ui_box_top "TX-UI Installer"
+ui_box_bottom
 install_base
 install_x_ui "$@"

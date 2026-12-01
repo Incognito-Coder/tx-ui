@@ -708,9 +708,13 @@
                         </div>
                         <pre class="node-code-box" style="max-height: 60px;">[[ installModal.data.token || '' ]]</pre>
                     </div>
+                    <div style="margin-bottom: 12px;" v-if="installModal.data.serviceName">
+                        <a-tag color="purple">{{ i18n "pages.nodes.serviceLabel" }}: [[ installModal.data.serviceName ]]</a-tag>
+                        <a-tag color="blue" v-if="installModal.data.envFile">{{ i18n "pages.nodes.envLabel" }}: [[ installModal.data.envFile ]]</a-tag>
+                    </div>
                     <div>
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <strong>Pinned TLS Certificate (/etc/x-ui/node/node.crt)</strong>
+                            <strong>{{ i18n "pages.nodes.pinnedCertLabel" }} ([[ (installModal.data.dataDir || ('/etc/x-ui/node-' + (installModal.data.port || 62050))) + '/node.crt' ]])</strong>
                             <a-button size="small" icon="copy" @click="copyText(installModal.data.certificate)">{{ i18n "copy" }}</a-button>
                         </div>
                         <pre class="node-code-box" style="max-height: 180px;">[[ installModal.data.certificate || '' ]]</pre>
@@ -728,9 +732,15 @@
              wrap-class-name="panel-modal panel-modal-detail">
         <a-spin :spinning="logsModal.loading">
             <div style="margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-                <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px;">
-                    <a-input allow-clear size="small" v-model="logsModal.filter" placeholder='{{ i18n "search" }}' style="max-width: 240px;"></a-input>
+                <div style="display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; flex-wrap: wrap;">
+                    <a-input allow-clear size="small" v-model="logsModal.filter" placeholder='{{ i18n "search" }}' style="max-width: 200px;"></a-input>
+                    <a-select :dropdown-class-name="themeSwitcher.currentTheme" size="small" v-model="logsModal.limit" @change="logsModal.node && openLogsModal(logsModal.node)" style="width: 96px;">
+                        <a-select-option :value="100">100</a-select-option>
+                        <a-select-option :value="200">200</a-select-option>
+                        <a-select-option :value="500">500</a-select-option>
+                    </a-select>
                     <a-tag style="margin: 0;">[[ filteredLogs.length ]]</a-tag>
+                    <a-tag v-if="logsModal.source" color="blue" style="margin: 0;">[[ logsModal.source ]]</a-tag>
                     <span v-if="logsModal.xrayResult" style="font-size: 12px; color: var(--ui-text-muted);">[[ logsModal.xrayResult ]]</span>
                 </div>
                 <div style="display: flex; gap: 6px;">
@@ -738,7 +748,8 @@
                     <a-button size="small" icon="reload" @click="logsModal.node && openLogsModal(logsModal.node)">{{ i18n "pages.inbounds.refresh" }}</a-button>
                 </div>
             </div>
-            <pre class="node-code-box" style="max-height: 460px;">[[ filteredLogs.join('\n') || '(no logs)' ]]</pre>
+            <div v-if="logsModal.logPath" style="margin-bottom: 6px; font-size: 11px; color: var(--ui-text-muted); font-family: monospace;">[[ logsModal.logPath ]]</div>
+            <pre ref="nodeLogsBox" class="node-code-box" style="max-height: 460px;">[[ filteredLogs.join('\n') || '{{ i18n "pages.nodes.noLogsYet" }}' ]]</pre>
         </a-spin>
     </a-modal>
 </a-layout>
@@ -869,9 +880,12 @@
                 visible: false,
                 loading: false,
                 filter: '',
+                limit: 200,
                 node: null,
                 lines: [],
                 xrayResult: '',
+                logPath: '',
+                source: '',
             },
         },
         computed: {
@@ -987,7 +1001,7 @@
                 }
                 if (this.isAutoRefresh) {
                     this._refreshTimer = setInterval(() => {
-                        if (!document.hidden && !this.formModal.visible && !this.refreshing) {
+                        if (!document.hidden && !this.formModal.visible && !this.installModal.visible && !this.logsModal.visible && !this.refreshing) {
                             this.fetchNodes(false);
                         }
                     }, this.refreshInterval);
@@ -1121,13 +1135,11 @@
             async syncAllNodes() {
                 this.syncingAll = true;
                 try {
-                    for (const n of this.nodes) {
-                        if (n.enable) {
-                            await HttpUtil.post(`/panel/api/nodes/${n.id}/sync`, null, { silenceMsg: true });
-                        }
+                    const msg = await HttpUtil.post('/panel/api/nodes/syncAll', null, { silenceMsg: true });
+                    if (msg.success) {
+                        this.$message.success(this.i18nText.syncAllDone);
+                        await this.fetchNodes();
                     }
-                    this.$message.success(this.i18nText.syncAllDone);
-                    await this.fetchNodes();
                 } finally {
                     this.syncingAll = false;
                 }
@@ -1155,16 +1167,28 @@
             },
             async openLogsModal(node) {
                 this.logsModal.node = node;
-                this.logsModal.filter = '';
-                this.logsModal.lines = [];
-                this.logsModal.xrayResult = '';
+                if (!this.logsModal.visible) {
+                    this.logsModal.filter = '';
+                    this.logsModal.lines = [];
+                    this.logsModal.xrayResult = '';
+                    this.logsModal.logPath = '';
+                    this.logsModal.source = '';
+                }
                 this.logsModal.visible = true;
                 this.logsModal.loading = true;
                 try {
-                    const msg = await HttpUtil.get(`/panel/api/nodes/${node.id}/logs`, null, { silenceMsg: false });
+                    const limit = this.logsModal.limit || 200;
+                    const msg = await HttpUtil.get(`/panel/api/nodes/${node.id}/logs?limit=${limit}`, null, { silenceMsg: false });
                     if (msg.success && msg.obj) {
                         this.logsModal.lines = msg.obj.lines || [];
                         this.logsModal.xrayResult = msg.obj.xrayResult || '';
+                        this.logsModal.logPath = msg.obj.logPath || '';
+                        this.logsModal.source = msg.obj.source || '';
+                        this.$nextTick(() => {
+                            if (this.$refs.nodeLogsBox) {
+                                this.$refs.nodeLogsBox.scrollTop = this.$refs.nodeLogsBox.scrollHeight;
+                            }
+                        });
                     }
                 } finally {
                     this.logsModal.loading = false;

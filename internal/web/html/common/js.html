@@ -48,5 +48,96 @@
             };
         }
     }
+    if (typeof window.__xuiAccountMeta !== 'undefined' && typeof Vue !== 'undefined') {
+        Vue.component('user-account-bar', {
+            props: ['collapsed'],
+            data() {
+                return {
+                    username: window.__xuiAccountMeta.username || 'guest',
+                    role: window.__xuiAccountMeta.role || 'viewer',
+                    modalVisible: false,
+                    saving: false,
+                    form: { oldPassword: '', newPassword: '', confirmPassword: '' },
+                };
+            },
+            computed: {
+                roleColor() {
+                    if (this.role === 'admin') return 'purple';
+                    if (this.role === 'staff') return 'blue';
+                    return 'cyan';
+                },
+                currentTheme() {
+                    return typeof themeSwitcher !== 'undefined' ? themeSwitcher.currentTheme : '';
+                },
+            },
+            methods: {
+                openPasswordModal() {
+                    this.form = { oldPassword: '', newPassword: '', confirmPassword: '' };
+                    this.modalVisible = true;
+                },
+                async savePassword() {
+                    if (!this.form.oldPassword || !this.form.newPassword) {
+                        this.$message.error('{{ i18n "menu.passwordRequired" }}');
+                        return;
+                    }
+                    if (this.form.newPassword !== this.form.confirmPassword) {
+                        this.$message.error('{{ i18n "menu.passwordMismatch" }}');
+                        return;
+                    }
+                    this.saving = true;
+                    try {
+                        const res = await HttpUtil.post('/panel/setting/updateSelfPassword', {
+                            oldPassword: this.form.oldPassword,
+                            newPassword: this.form.newPassword,
+                        });
+                        if (res && res.success) {
+                            this.modalVisible = false;
+                        }
+                    } finally {
+                        this.saving = false;
+                    }
+                },
+            },
+            template: `
+                <div class="user-account-bar">
+                    <a-tooltip :title="username + ' (' + role.toUpperCase() + ') — {{ i18n "menu.changePassword" }}'" placement="right">
+                        <div @click="openPasswordModal"
+                             :class="['user-account-trigger', { 'is-collapsed': collapsed }]">
+                            <span class="user-account-meta">
+                                <a-icon :type="role === 'admin' ? 'crown' : 'user'" class="user-account-icon"></a-icon>
+                                <span v-if="!collapsed" class="user-account-label">[[ username ]]</span>
+                            </span>
+                            <a-tag v-if="!collapsed" :color="roleColor" class="user-account-role">[[ role.toUpperCase() ]]</a-tag>
+                        </div>
+                    </a-tooltip>
+                    <a-modal v-model="modalVisible" :class="currentTheme" wrap-class-name="panel-modal panel-modal-sm"
+                             title="{{ i18n "menu.accountPassword" }}" :footer="null" @cancel="modalVisible = false">
+                        <a-form layout="vertical">
+                            <a-form-item label="{{ i18n "menu.account" }}">
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    <strong>[[ username ]]</strong>
+                                    <a-tag :color="roleColor" style="margin: 0;">[[ role.toUpperCase() ]]</a-tag>
+                                </div>
+                            </a-form-item>
+                            <a-form-item label="{{ i18n "pages.settings.currentPassword" }}">
+                                <a-input-password v-model="form.oldPassword" autocomplete="current-password"></a-input-password>
+                            </a-form-item>
+                            <a-form-item label="{{ i18n "pages.settings.newPassword" }}">
+                                <a-input-password v-model="form.newPassword" autocomplete="new-password"></a-input-password>
+                            </a-form-item>
+                            <a-form-item label="{{ i18n "menu.confirmNewPassword" }}">
+                                <a-input-password v-model="form.confirmPassword" autocomplete="new-password" @keyup.enter.native="savePassword"></a-input-password>
+                            </a-form-item>
+                            <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                                <a-button @click="modalVisible = false">{{ i18n "cancel" }}</a-button>
+                                <a-button type="primary" :loading="saving" @click="savePassword">{{ i18n "pages.settings.save" }}</a-button>
+                            </div>
+                        </a-form>
+                    </a-modal>
+                </div>
+            `,
+            delimiters: ['[[', ']]'],
+        });
+    }
 </script>
 {{end}}

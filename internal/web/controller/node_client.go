@@ -12,7 +12,6 @@ import (
 	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
 	"x-ui/internal/web/service"
-	"x-ui/internal/web/session"
 
 	"github.com/gin-gonic/gin"
 )
@@ -51,14 +50,38 @@ func (a *NodeClientController) initRouter(g *gin.RouterGroup) {
 	g.POST("/:id/clearDevices", a.clearDevices)
 }
 
+func (a *NodeClientController) ensureClientScope(c *gin.Context, user *model.User, clientId int, deniedMsg string) bool {
+	if user == nil {
+		pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
+		return false
+	}
+	if user.IsAdmin() || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
+		return true
+	}
+	links, _ := a.nodeClientService.GetLinks(clientId)
+	for _, l := range links {
+		if user.CanAccessInbound(l.InboundId) {
+			return true
+		}
+	}
+	if deniedMsg == "" {
+		deniedMsg = "Access denied to this client"
+	}
+	pureJsonMsg(c, http.StatusForbidden, false, deniedMsg)
+	return false
+}
+
 func (a *NodeClientController) list(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	clients, err := a.nodeClientService.GetAllWithDetails()
 	if err != nil {
 		jsonMsg(c, "Failed to get clients", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
 		filtered := make([]*service.ClientDetail, 0)
 		for _, cd := range clients {
 			allowedLinks := make([]model.NodeClientLink, 0)
@@ -78,6 +101,10 @@ func (a *NodeClientController) list(c *gin.Context) {
 }
 
 func (a *NodeClientController) getOne(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, "Invalid client ID", err)
@@ -90,31 +117,16 @@ func (a *NodeClientController) getOne(c *gin.Context) {
 		c.Status(http.StatusNotFound)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
-		links, _ := a.nodeClientService.GetLinks(nc.Id)
-		canAccess := false
-		for _, l := range links {
-			if user.CanAccessInbound(l.InboundId) {
-				canAccess = true
-				break
-			}
-		}
-		if !canAccess {
-			pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
-			return
-		}
+	if !a.ensureClientScope(c, user, nc.Id, "Access denied to this client") {
+		return
 	}
 	jsonObj(c, nc, nil)
 }
 
 func (a *NodeClientController) create(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:create") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to create client")
-			return
-		}
+	user := requireStaffWrite(c, "clients:create", 0, "Permission denied to create client")
+	if user == nil {
+		return
 	}
 
 	var req struct {
@@ -142,12 +154,16 @@ func (a *NodeClientController) create(c *gin.Context) {
 		}
 	}
 
-	if user != nil && !user.IsAdmin() {
+	if !user.IsAdmin() {
 		for _, inboundId := range req.InboundIds {
 			if !user.CanAccessInbound(inboundId) {
 				pureJsonMsg(c, http.StatusForbidden, false, fmt.Sprintf("Permission denied: inbound %d is outside your allowed scope", inboundId))
 				return
 			}
+		}
+		if user.AllowedInbounds != "*" && user.AllowedInbounds != "" && len(req.InboundIds) == 0 {
+			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: scoped staff must assign client to at least one allowed inbound")
+			return
 		}
 	}
 
@@ -180,12 +196,9 @@ func (a *NodeClientController) create(c *gin.Context) {
 }
 
 func (a *NodeClientController) bulkCreate(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:create") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to bulk create clients")
-			return
-		}
+	user := requireStaffWrite(c, "clients:create", 0, "Permission denied to bulk create clients")
+	if user == nil {
+		return
 	}
 
 	var req struct {
@@ -217,12 +230,16 @@ func (a *NodeClientController) bulkCreate(c *gin.Context) {
 		}
 	}
 
-	if user != nil && !user.IsAdmin() {
+	if !user.IsAdmin() {
 		for _, inboundId := range req.InboundIds {
 			if !user.CanAccessInbound(inboundId) {
 				pureJsonMsg(c, http.StatusForbidden, false, fmt.Sprintf("Permission denied: inbound %d is outside your allowed scope", inboundId))
 				return
 			}
+		}
+		if user.AllowedInbounds != "*" && user.AllowedInbounds != "" && len(req.InboundIds) == 0 {
+			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: scoped staff must assign client to at least one allowed inbound")
+			return
 		}
 	}
 
@@ -247,12 +264,12 @@ func (a *NodeClientController) setLinks(c *gin.Context) {
 		jsonMsg(c, "Invalid client ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to modify client links")
-			return
-		}
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to modify client links")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Access denied to modify links for this client") {
+		return
 	}
 
 	var req struct {
@@ -298,12 +315,9 @@ func (a *NodeClientController) setLinks(c *gin.Context) {
 }
 
 func (a *NodeClientController) bulkSetLinks(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to modify client links")
-			return
-		}
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to modify client links")
+	if user == nil {
+		return
 	}
 
 	var req struct {
@@ -348,11 +362,18 @@ func (a *NodeClientController) bulkSetLinks(c *gin.Context) {
 		}
 	}
 
-	if user != nil && !user.IsAdmin() {
+	if !user.IsAdmin() {
 		for _, inboundId := range req.InboundIds {
 			if !user.CanAccessInbound(inboundId) {
 				pureJsonMsg(c, http.StatusForbidden, false, fmt.Sprintf("Permission denied: inbound %d is outside your allowed scope", inboundId))
 				return
+			}
+		}
+		if user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+			for _, cId := range req.ClientIds {
+				if !a.ensureClientScope(c, user, cId, fmt.Sprintf("Permission denied: client %d is outside your allowed inbound scope", cId)) {
+					return
+				}
 			}
 		}
 	}
@@ -373,9 +394,7 @@ func (a *NodeClientController) bulkSetLinks(c *gin.Context) {
 }
 
 func (a *NodeClientController) resetAllTraffics(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: admin role required to reset all traffics")
+	if requireAdminUser(c) == nil {
 		return
 	}
 	err := a.nodeClientService.ResetAllTraffics()
@@ -391,12 +410,13 @@ func (a *NodeClientController) resetAllTraffics(c *gin.Context) {
 }
 
 func (a *NodeClientController) delDepleted(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:delete") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: cannot delete depleted clients")
-			return
-		}
+	user := requireStaffWrite(c, "clients:delete", 0, "Permission denied: cannot delete depleted clients")
+	if user == nil {
+		return
+	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: scoped staff cannot globally delete depleted clients")
+		return
 	}
 	needRestart, err := a.nodeClientService.DeleteDepleted()
 	if err != nil {
@@ -413,10 +433,21 @@ func (a *NodeClientController) delDepleted(c *gin.Context) {
 }
 
 func (a *NodeClientController) inboundLinkCounts(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	counts, err := a.nodeClientService.GetLinkedInboundsCounts()
 	if err != nil {
 		jsonMsg(c, "Failed to get linked counts", err)
 		return
+	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		for inboundId := range counts {
+			if !user.CanAccessInbound(inboundId) {
+				delete(counts, inboundId)
+			}
+		}
 	}
 	jsonObj(c, counts, nil)
 }
@@ -427,12 +458,12 @@ func (a *NodeClientController) update(c *gin.Context) {
 		jsonMsg(c, "Invalid node client ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to update client")
-			return
-		}
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to update client")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+		return
 	}
 
 	existing, err := a.nodeClientService.GetByID(id)
@@ -651,12 +682,12 @@ func (a *NodeClientController) del(c *gin.Context) {
 		jsonMsg(c, "Invalid node client ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:delete") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete client")
-			return
-		}
+	user := requireStaffWrite(c, "clients:delete", 0, "Permission denied to delete client")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+		return
 	}
 
 	needRestart, err := a.nodeClientService.Delete(id)
@@ -675,12 +706,9 @@ func (a *NodeClientController) del(c *gin.Context) {
 }
 
 func (a *NodeClientController) bulkDel(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:delete") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete clients")
-			return
-		}
+	user := requireStaffWrite(c, "clients:delete", 0, "Permission denied to delete clients")
+	if user == nil {
+		return
 	}
 
 	var req struct {
@@ -711,6 +739,13 @@ func (a *NodeClientController) bulkDel(c *gin.Context) {
 		jsonMsg(c, "No clients selected", nil)
 		return
 	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		for _, cId := range req.Ids {
+			if !a.ensureClientScope(c, user, cId, fmt.Sprintf("Permission denied: client %d is outside your allowed inbound scope", cId)) {
+				return
+			}
+		}
+	}
 
 	needRestart, err := a.nodeClientService.BulkDelete(req.Ids)
 	if err != nil {
@@ -728,9 +763,16 @@ func (a *NodeClientController) bulkDel(c *gin.Context) {
 }
 
 func (a *NodeClientController) getLinks(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, "Invalid node client ID", err)
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Access denied to this client's links") {
 		return
 	}
 
@@ -738,6 +780,15 @@ func (a *NodeClientController) getLinks(c *gin.Context) {
 	if err != nil {
 		jsonMsg(c, "Failed to get links", err)
 		return
+	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		filtered := make([]*model.NodeClientLink, 0, len(links))
+		for _, l := range links {
+			if user.CanAccessInbound(l.InboundId) {
+				filtered = append(filtered, l)
+			}
+		}
+		links = filtered
 	}
 	jsonObj(c, links, nil)
 }
@@ -760,12 +811,8 @@ func (a *NodeClientController) addLink(c *gin.Context) {
 		return
 	}
 
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) || !user.CanAccessInbound(req.InboundId) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to link to this inbound")
-			return
-		}
+	if requireStaffWrite(c, "clients:edit", req.InboundId, "Permission denied to link to this inbound") == nil {
+		return
 	}
 
 	needRestart, err := a.nodeClientService.AddLink(id, req.InboundId, req.Flow)
@@ -793,12 +840,8 @@ func (a *NodeClientController) removeLink(c *gin.Context) {
 		return
 	}
 
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) || !user.CanAccessInbound(inboundId) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to remove link from this inbound")
-			return
-		}
+	if requireStaffWrite(c, "clients:edit", inboundId, "Permission denied to remove link from this inbound") == nil {
+		return
 	}
 
 	needRestart, err := a.nodeClientService.RemoveLink(id, inboundId)
@@ -814,9 +857,16 @@ func (a *NodeClientController) removeLink(c *gin.Context) {
 }
 
 func (a *NodeClientController) getTraffic(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, "Invalid node client ID", err)
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Access denied to this client's traffic") {
 		return
 	}
 
@@ -834,12 +884,14 @@ func (a *NodeClientController) resetTraffic(c *gin.Context) {
 		jsonMsg(c, "Invalid node client ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if !user.CanResetTraffic || user.Role == "viewer" {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: traffic reset not allowed")
-			return
-		}
+	user := requireUserPermission(c, func(u *model.User) bool {
+		return u.IsAdmin() || (u.Role != "viewer" && u.CanResetTraffic)
+	}, "Permission denied: traffic reset not allowed")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+		return
 	}
 
 	needsRestart, err := a.nodeClientService.ResetTraffic(id)
@@ -863,12 +915,12 @@ func (a *NodeClientController) toggle(c *gin.Context) {
 		jsonMsg(c, "Invalid node client ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to toggle client status")
-			return
-		}
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to toggle client status")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+		return
 	}
 
 	needRestart, err := a.nodeClientService.Toggle(id)
@@ -935,9 +987,16 @@ func toInt(val interface{}) int {
 }
 
 func (a *NodeClientController) getDevices(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		jsonMsg(c, "Invalid client ID", err)
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Access denied to client devices") {
 		return
 	}
 	devices, err := a.nodeClientService.GetDevices(id)
@@ -954,12 +1013,12 @@ func (a *NodeClientController) clearDevices(c *gin.Context) {
 		jsonMsg(c, "Invalid client ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to clear client devices")
-			return
-		}
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to clear client devices")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+		return
 	}
 	if err := a.nodeClientService.ClearDevices(id); err != nil {
 		jsonMsg(c, "Failed to clear client devices", err)

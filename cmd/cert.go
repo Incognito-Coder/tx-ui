@@ -3,47 +3,60 @@ package cmd
 import (
 	"fmt"
 
-	"x-ui/config"
 	"x-ui/internal/database"
 	"x-ui/internal/web/service"
 
 	"github.com/spf13/cobra"
 )
 
+var (
+	certPublicFile  string
+	certPrivateFile string
+	certLegacyPub   string
+	certLegacyPriv  string
+	certReset       bool
+)
+
 var certCmd = &cobra.Command{
 	Use:   "cert",
 	Short: "Manage SSL certificates",
 	Run: func(cmd *cobra.Command, args []string) {
-		// Do nothing
+		defer func() { _ = database.CloseDB() }()
+		if certReset {
+			UpdateCert("", "")
+			return
+		}
+		pub := certPublicFile
+		if pub == "" {
+			pub = certLegacyPub
+		}
+		priv := certPrivateFile
+		if priv == "" {
+			priv = certLegacyPriv
+		}
+		UpdateCert(pub, priv)
 	},
 }
 
 func init() {
 	rootCmd.AddCommand(certCmd)
 
-	certCmd.Flags().StringVar(&webCertFile, "cert", "", "Path to public key file")
-	certCmd.Flags().StringVar(&webKeyFile, "key", "", "Path to private key file")
-	certCmd.Flags().BoolVar(&reset, "reset", false, "Remove certificate")
-
-	certCmd.Run = func(cmd *cobra.Command, args []string) {
-		if reset {
-			UpdateCert("", "")
-		} else {
-			UpdateCert(webCertFile, webKeyFile)
-		}
-	}
+	certCmd.Flags().StringVar(&certPublicFile, "cert", "", "Path to public key file")
+	certCmd.Flags().StringVar(&certPrivateFile, "key", "", "Path to private key file")
+	certCmd.Flags().StringVar(&certLegacyPub, "webCert", "", "Path to public key file (alias)")
+	certCmd.Flags().StringVar(&certLegacyPriv, "webCertKey", "", "Path to private key file (alias)")
+	certCmd.Flags().BoolVar(&certReset, "reset", false, "Remove certificate")
 }
 
 func UpdateCert(publicKey string, privateKey string) {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
+	if err := ensureDBInitialized(); err != nil {
 		fmt.Println(err)
 		return
 	}
 
 	if (privateKey != "" && publicKey != "") || (privateKey == "" && publicKey == "") {
 		settingService := service.SettingService{}
-		err = settingService.SetCertFile(publicKey)
+		err := settingService.SetCertFile(publicKey)
 		if err != nil {
 			fmt.Println("set certificate public key failed:", err)
 		} else {

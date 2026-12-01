@@ -335,9 +335,11 @@ computing environments. The following are key architectures that we support:
 
 ## Features
 
-- **In-Panel Live Subscription Template Editor**: Built-in CodeMirror code editor with real-time sandbox preview iframe (`/previewSubTemplate`), Go template and HTML syntax highlighting, instant syntax validation, and atomic hot-apply without restarting.
-- **PostgreSQL Multi-Engine Database Support (GORM)**: First-class PostgreSQL support alongside SQLite with high-concurrency connection pooling, configurable via `XUI_DB_TYPE=postgres`, `XUI_DB_POSTGRES_DSN`, or interactive CLI (`x-ui database`).
-- **Multi-Staff RBAC Management & Inbound Scoping**: Granular multi-user access control (`admin`, `staff`, `viewer` roles), inbound-level scoping (`AllowedInbounds`), operational permissions (database backup/restore, Xray service control, Geo updates, traffic reset), viewer read-only protection, and custom 403 Forbidden pages.
+- **Remote Nodes & Multi-Panel Host Isolation (`/panel/nodes`)**: Connect external edge servers running `x-ui node` while keeping client records, quotas, expirations, online limits, and subscriptions centralized on the panel. Supports port-scoped node services (`x-ui-node-<port>`), isolated data/config/log directories (`/etc/x-ui/node-<port>`), multiple independent panels sharing one node host, single-RTT telemetry + batched traffic sync, and in-panel Xray log streaming/tailing.
+- **Terminal Node Control & Safe SQLite ↔ PostgreSQL Migration**: Manage single or multi-port node daemons from CLI (`x-ui node list|status|start|stop|restart|enable|disable|log|info|uninstall`, interactive Menu Option 29) across `systemd`, OpenWrt `procd`, and Alpine `openrc`. Migrate and switch database engines safely via `x-ui migrate sqlite-to-pg`, `x-ui migrate pg-to-sqlite`, and `x-ui migrate test-pg` with pre-switch connectivity verification and full boolean fidelity.
+- **In-Panel Live Subscription Template Editor**: Built-in CodeMirror code editor with upload support (`sub.html`/`.tpl`), real-time sandbox preview iframe (`/previewSubTemplate`), Go template and HTML syntax highlighting, instant syntax validation, and atomic hot-apply without restarting.
+- **PostgreSQL Multi-Engine Database Support (GORM)**: First-class PostgreSQL support alongside SQLite with high-concurrency connection pooling, configurable via `XUI_DB_TYPE=postgres`, `XUI_DB_POSTGRES_DSN`, or interactive CLI (`x-ui database` / `x-ui migrate`).
+- **Hardened Multi-Staff RBAC Management & Inbound Scoping**: Granular multi-user access control (`admin`, `staff`, `viewer` roles) with fail-closed defaults, quick permission presets, multi-select `AllowedInbounds` scoping, operational permissions (logs, database backup/restore, Xray control, Geo updates, traffic reset, link viewing), self-service password change (`/panel/setting/updateSelfPassword`), last-admin protection, and custom 403 Forbidden pages.
 - **Direct Client Connection URI & QR Access**: Viewers and staff can directly copy connection URIs (`vless://`, `vmess://`, `trojan://`, `wg://`, etc.) or generate single/multi-inbound QR code modals directly from the clients table.
 - **WireGuard Outbound Parser (`wireguard://` & `.conf`)**: Direct `.conf` file upload and automatic parsing in the Outbound modal for WireGuard configurations.
 - **One-Click Factory Reset in CLI & Web UI**: Complete database purge and re-initialization via `x-ui reset`, CLI Option 28, or Web UI Database Maintenance with automatic session destruction.
@@ -351,7 +353,7 @@ computing environments. The following are key architectures that we support:
 - **Protocol-Separated Client Credentials**: Dedicated, isolated password generation and persistence for Trojan, Shadowsocks 2022 (strict 16/32-byte Base64 key generator & auto-repair), MASQUE, Hysteria, MTProto, and WireGuard/AmneziaWG.
 - **Connected Devices Management**: Track and manage connected devices (IP, client app, OS, user-agent, last seen) per client with history clearing.
 - **Database Health & Maintenance**: In-panel SQLite & PostgreSQL diagnostics, WAL truncation, PRAGMA optimization, vacuum, and orphaned row cleanup.
-- **Modern Fluid UI & Theming**: Dark, Ultra Dark, and comfortable Slate Light themes (`#e8edf4`), high-contrast disabled tags, responsive checklist card tiles, and smooth global animations.
+- **Modern Fluid UI & Theming**: Dark, Ultra Dark, and comfortable Slate Light themes (`#e8edf4`), high-contrast disabled tags, responsive checklist card tiles, GPU-friendly modal/card styling without heavy backdrop blur lag, visibility-aware polling timers, and responsive mobile controls across nodes, inbounds, and clients.
 - **Force HTTPS installation of panel**
 - **System Status Monitoring** (CPU, RAM, swap, disk, TCP/UDP sockets, live traffic)
 - **Search and filter** within all inbounds and clients
@@ -387,7 +389,8 @@ You can conveniently perform database Backups and Restores directly from the pan
 - **Supported Engines:**
   - **SQLite (Default):** `/etc/x-ui/x-ui.db`
   - **PostgreSQL:** Configure via `x-ui database` or environment variables
-- **CLI Database Menu:** Run `x-ui database` (Option 27 in `x-ui.sh`) to configure engine parameters, or `x-ui postgres` to automatically install, initialize, and configure a local PostgreSQL cluster.
+- **CLI Database & Migration:** Run `x-ui database` (Option 27 in `x-ui.sh`) to configure or switch engines with automatic connectivity checks, `x-ui postgres` to install a local PostgreSQL cluster, or run direct migrations via `x-ui migrate sqlite-to-pg`, `x-ui migrate pg-to-sqlite`, and `x-ui migrate test-pg`.
+- **CLI Node Management:** Run `x-ui node <list|status|start|stop|restart|enable|disable|log|info|uninstall>` (or interactive Option 29) to inspect and control multi-port `x-ui-node-<port>` services and legacy node installations from the terminal.
 - **Factory Reset:** Run `x-ui reset` (Option 28 in `x-ui.sh`) or use "Factory Reset" in Web UI Settings under Database Maintenance to wipe and re-initialize the database with default admin credentials.
 
 ### Web Base Path
@@ -545,6 +548,26 @@ than one, Just separate them with ,)
 | `GET`  | `"/:id/devices"` | Get connected device history (IP, user-agent, OS, app) |
 | `POST` | `"/:id/clearDevices"` | Clear connected devices log |
 
+#### Nodes API (`/panel/api/nodes`)
+
+| Method | Path | Action |
+|:------:|------|--------|
+| `GET`  | `"/summaries"` | Get light node summaries (scoped authenticated users) |
+| `GET`  | `"/list"` | List all remote nodes with live telemetry and status |
+| `GET`  | `"/get/:id"` | Get single remote node details |
+| `GET`  | `"/defaultTemplate"` | Get default Xray template JSON for remote nodes |
+| `POST` | `"/add"` | Register a remote node and generate node TLS credentials |
+| `POST` | `"/update/:id"` | Update node settings, usage coefficient, or template |
+| `POST` | `"/del/:id"` | Remove a remote node |
+| `POST` | `"/:id/test"` | Probe remote node connectivity and agent telemetry |
+| `POST` | `"/:id/sync"` | Force-sync Xray config to a remote node |
+| `POST` | `"/syncAll"` | Synchronize all enabled remote nodes concurrently |
+| `POST` | `"/:id/stop"` | Stop Xray core on a remote node |
+| `POST` | `"/:id/regenerateCert"` | Rotate node TLS certificate and Bearer token |
+| `POST` | `"/:id/resetTraffic"` | Reset accumulated traffic counter for a node |
+| `GET`  | `"/:id/install"` | Generate port-scoped setup script (`x-ui-node-<port>`) & credentials |
+| `GET`  | `"/:id/logs"` | Tail recent Xray core logs from remote node (`?count=` / `?limit=`) |
+
 #### Inbounds API (`/panel/api/inbounds`)
 
 | Method | Path                               | Action                                             |
@@ -596,6 +619,7 @@ than one, Just separate them with ,)
 |:------:|-----------------------|----------------------------------------------------|
 | `POST` | `"/all"`              | Retrieve all panel settings                        |
 | `POST` | `"/update"`           | Update panel settings                              |
+| `POST` | `"/updateSelfPassword"` | Change signed-in account's own password (all roles) |
 | `POST` | `"/restartPanel"`     | Gracefully restart panel web process               |
 | `POST` | `"/dbStatus"`         | Check database size, WAL size & integrity          |
 | `POST` | `"/optimizeDatabase"` | Optimize database (WAL truncate, PRAGMA optimize)  |

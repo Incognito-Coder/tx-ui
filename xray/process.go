@@ -147,26 +147,59 @@ func GetAccessPersistentPrevLogPath() string {
 	return config.GetLogFolder() + "/3xipl-ap.prev.log"
 }
 
+var (
+	accessLogCacheMu      sync.RWMutex
+	cachedAccessConfig    string
+	cachedAccessLogPath   string
+	cachedAccessSize      int64
+	cachedAccessModUnixNs int64
+)
+
 func GetAccessLogPath() (string, error) {
-	config, err := os.ReadFile(GetConfigPath())
+	cfgPath := GetConfigPath()
+	info, err := os.Stat(cfgPath)
+	if err != nil {
+		logger.Warningf("Failed to read configuration file: %s", err)
+		return "", err
+	}
+
+	accessLogCacheMu.RLock()
+	if cachedAccessConfig == cfgPath &&
+		cachedAccessSize == info.Size() &&
+		cachedAccessModUnixNs == info.ModTime().UnixNano() {
+		cached := cachedAccessLogPath
+		accessLogCacheMu.RUnlock()
+		return cached, nil
+	}
+	accessLogCacheMu.RUnlock()
+
+	configBytes, err := os.ReadFile(cfgPath)
 	if err != nil {
 		logger.Warningf("Failed to read configuration file: %s", err)
 		return "", err
 	}
 
 	jsonConfig := map[string]interface{}{}
-	err = json.Unmarshal([]byte(config), &jsonConfig)
-	if err != nil {
+	if err = json.Unmarshal(configBytes, &jsonConfig); err != nil {
 		logger.Warningf("Failed to parse JSON configuration: %s", err)
 		return "", err
 	}
 
+	accessLogPath := ""
 	if jsonLog, ok := jsonConfig["log"].(map[string]interface{}); ok && jsonLog != nil {
-		if accessLogPath, ok := jsonLog["access"].(string); ok {
-			return accessLogPath, nil
+		if p, ok := jsonLog["access"].(string); ok {
+			accessLogPath = p
 		}
 	}
-	return "", err
+
+	accessLogCacheMu.Lock()
+	cachedAccessConfig = cfgPath
+	cachedAccessSize = info.Size()
+	cachedAccessModUnixNs = info.ModTime().UnixNano()
+	cachedAccessLogPath = accessLogPath
+	accessLogCacheMu.Unlock()
+
+	return accessLogPath, nil
 }
 
 func stopProcess(p *Process) {
@@ -188,6 +221,16 @@ func NewProcess(xrayConfig *Config) *Process {
 // The config file at configPath is removed when the process is stopped.
 func NewTestProcess(xrayConfig *Config, configPath string) *Process {
 	p := &Process{newTestProcess(xrayConfig, configPath)}
+	p.deleteOnStop = true
+	runtime.SetFinalizer(p, stopProcess)
+	return p
+}
+
+// NewNodeProcess creates an isolated Xray process for a remote node agent instance,
+// keeping its config file at configPath without colliding with bin/config.json or other node ports.
+func NewNodeProcess(xrayConfig *Config, configPath string) *Process {
+	p := &Process{newTestProcess(xrayConfig, configPath)}
+	p.testBeforeStart = true
 	runtime.SetFinalizer(p, stopProcess)
 	return p
 }
@@ -208,11 +251,13 @@ type process struct {
 
 	onlineClients []string
 
-	config     *Config
-	configPath string
-	logWriter  *LogWriter
-	exitErr    error
-	startTime  time.Time
+	config          *Config
+	configPath      string
+	deleteOnStop    bool
+	testBeforeStart bool
+	logWriter       *LogWriter
+	exitErr         error
+	startTime       time.Time
 
 	isStopping atomic.Bool
 	doneChan   chan struct{}
@@ -256,10 +301,19 @@ func (p *process) GetErr() error {
 }
 
 func (p *process) GetResult() string {
-	if len(p.logWriter.lastLine) == 0 && p.exitErr != nil {
+	lastLine := p.logWriter.LastLine()
+	if len(lastLine) == 0 && p.exitErr != nil {
 		return p.exitErr.Error()
 	}
-	return p.logWriter.lastLine
+	return lastLine
+}
+
+// GetRecentLogs returns up to limit recent Xray stdout/stderr log lines.
+func (p *Process) GetRecentLogs(limit int) []string {
+	if p == nil || p.process == nil || p.logWriter == nil {
+		return nil
+	}
+	return p.logWriter.RecentLines(limit)
 }
 
 func (p *process) GetVersion() string {
@@ -320,18 +374,50 @@ func (p *process) refreshAPIPort() {
 	}
 }
 
+var (
+	versionCacheMu      sync.RWMutex
+	versionCachePath    string
+	versionCacheSize    int64
+	versionCacheModTime int64
+	versionCacheVal     string
+)
+
 func (p *process) refreshVersion() {
-	cmd := exec.Command(GetBinaryPath(), "-version")
+	binPath := GetBinaryPath()
+	info, statErr := os.Stat(binPath)
+	if statErr == nil {
+		versionCacheMu.RLock()
+		if versionCacheVal != "" &&
+			versionCachePath == binPath &&
+			versionCacheSize == info.Size() &&
+			versionCacheModTime == info.ModTime().UnixNano() {
+			p.version = versionCacheVal
+			versionCacheMu.RUnlock()
+			return
+		}
+		versionCacheMu.RUnlock()
+	}
+
+	cmd := exec.Command(binPath, "-version")
 	data, err := cmd.Output()
 	if err != nil {
 		p.version = "Unknown"
-	} else {
-		datas := bytes.Split(data, []byte(" "))
-		if len(datas) <= 1 {
-			p.version = "Unknown"
-		} else {
-			p.version = string(datas[1])
-		}
+		return
+	}
+	datas := bytes.Split(data, []byte(" "))
+	if len(datas) <= 1 {
+		p.version = "Unknown"
+		return
+	}
+	ver := string(datas[1])
+	p.version = ver
+	if statErr == nil {
+		versionCacheMu.Lock()
+		versionCachePath = binPath
+		versionCacheSize = info.Size()
+		versionCacheModTime = info.ModTime().UnixNano()
+		versionCacheVal = ver
+		versionCacheMu.Unlock()
 	}
 }
 
@@ -386,14 +472,19 @@ func (p *process) Start() (err error) {
 		}
 	}
 
-	// For main Xray instance, pre-flight test new config before applying
-	if isMainInstance && p.config != nil {
-		testConfigPath := config.GetBinFolderPath() + "/config_test.json"
+	// Pre-flight test new config before applying for main and remote node instances
+	if (isMainInstance || p.testBeforeStart) && p.config != nil {
+		testConfigPath := configPath + ".test.json"
+		if isMainInstance {
+			testConfigPath = config.GetBinFolderPath() + "/config_test.json"
+		}
 		if writeErr := os.WriteFile(testConfigPath, data, fs.ModePerm); writeErr == nil {
 			defer os.Remove(testConfigPath)
 			ok, testOut, testErr := TestConfigFile(testConfigPath)
 			if !ok {
-				_ = SaveLastFailedConfig(data)
+				if isMainInstance {
+					_ = SaveLastFailedConfig(data)
+				}
 				logger.Errorf("Xray config pre-test failed: %v\nOutput: %s", testErr, testOut)
 				errMsg := testOut
 				if errMsg == "" && testErr != nil {
@@ -525,12 +616,9 @@ func (p *process) Stop() error {
 	}
 	p.isStopping.Store(true)
 
-	if p.configPath != "" {
-		if p.configPath != GetConfigPath() {
-			// Check if file exists before removing
-			if _, err := os.Stat(p.configPath); err == nil {
-				_ = os.Remove(p.configPath)
-			}
+	if p.deleteOnStop && p.configPath != "" && p.configPath != GetConfigPath() {
+		if _, err := os.Stat(p.configPath); err == nil {
+			_ = os.Remove(p.configPath)
 		}
 	}
 	var err error

@@ -384,13 +384,14 @@ else
     mkdir -p "$OUTPUT_DIR"
 fi
 
-echo -e "${CYAN}==========================================================${NC}"
-echo -e "${CYAN} TX-UI Cross Build Script${NC}"
-echo -e "${GRAY} Host Platform : ${HOST_PLATFORM}${NC}"
-echo -e "${GRAY} Targets       : ${UNIQUE_TARGETS[*]}${NC}"
-echo -e "${GRAY} Package Mode  : $(if [[ $PACKAGE -eq 1 ]]; then echo "Yes (Full release archive)"; else echo "No (Binary only)"; fi)${NC}"
-echo -e "${GRAY} Output Dir    : ${OUTPUT_DIR}${NC}"
-echo -e "${CYAN}==========================================================${NC}"
+echo -e "${CYAN}â•­â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•®${NC}"
+echo -e "${CYAN}â”‚${NC}  TX-UI Cross-Build Script                              ${CYAN}â”‚${NC}"
+echo -e "${CYAN}â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤${NC}"
+echo -e "${GRAY}  Host Platform : ${HOST_PLATFORM}${NC}"
+echo -e "${GRAY}  Targets       : ${UNIQUE_TARGETS[*]}${NC}"
+echo -e "${GRAY}  Package Mode  : $(if [[ $PACKAGE -eq 1 ]]; then echo "Yes (Full release archive)"; else echo "No (Binary only)"; fi)${NC}"
+echo -e "${GRAY}  Output Dir    : ${OUTPUT_DIR}${NC}"
+echo -e "${CYAN}â•°â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•¯${NC}"
 
 GO_MOD_FLAGS=()
 if [[ -d "vendor" ]] && ! go list -mod=vendor . >/dev/null 2>&1; then
@@ -663,10 +664,10 @@ for target in "${UNIQUE_TARGETS[@]}"; do
     SUCCESS_COUNT=$((SUCCESS_COUNT + 1))
 done
 
-echo -e "\n${CYAN}==========================================================${NC}"
-echo -e "${GREEN} Build Complete! Succeeded: ${SUCCESS_COUNT}, Failed: ${FAIL_COUNT}${NC}"
-echo -e "${GRAY} Artifacts location: ${OUTPUT_DIR}${NC}"
-echo -e "${CYAN}==========================================================${NC}\n"
+echo -e "\n${CYAN}â•­â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•®${NC}"
+echo -e "${GREEN}  Build Complete! Succeeded: ${SUCCESS_COUNT}, Failed: ${FAIL_COUNT}${NC}"
+echo -e "${GRAY}  Artifacts location: ${OUTPUT_DIR}${NC}"
+echo -e "${CYAN}â•°â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•¯${NC}\n"
 
 if [[ $FAIL_COUNT -gt 0 ]]; then
     exit 1

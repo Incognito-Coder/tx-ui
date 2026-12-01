@@ -11,6 +11,7 @@ import (
 	"x-ui/internal/web/service"
 	"x-ui/internal/web/session"
 
+	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 )
 
@@ -48,9 +49,15 @@ func (a *SettingController) checkAdmin(c *gin.Context) {
 	c.Next()
 }
 
+type updateSelfPasswordForm struct {
+	OldPassword string `json:"oldPassword" form:"oldPassword"`
+	NewPassword string `json:"newPassword" form:"newPassword"`
+}
+
 func (a *SettingController) initRouter(g *gin.RouterGroup) {
 	g = g.Group("/setting")
 	g.POST("/defaultSettings", a.getDefaultSettings)
+	g.POST("/updateSelfPassword", a.updateSelfPassword)
 
 	g.Use(a.checkAdmin)
 
@@ -100,6 +107,34 @@ func (a *SettingController) updateSetting(c *gin.Context) {
 	}
 	err = a.settingService.UpdateAllSetting(allSetting)
 	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
+}
+
+func (a *SettingController) updateSelfPassword(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
+	form := &updateSelfPasswordForm{}
+	if err := c.ShouldBind(form); err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), err)
+		return
+	}
+	if !crypto.CheckPasswordHash(user.Password, form.OldPassword) {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), errors.New(I18nWeb(c, "pages.settings.toasts.originalUserPassIncorrect")))
+		return
+	}
+	if form.NewPassword == "" {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), errors.New(I18nWeb(c, "pages.settings.toasts.userPassMustBeNotEmpty")))
+		return
+	}
+	err := a.userService.UpdateUser(user.Id, user.Username, form.NewPassword)
+	if err == nil {
+		if updated, getErr := a.userService.GetUserById(user.Id); getErr == nil && updated != nil {
+			session.SetLoginUser(c, updated)
+			_ = sessions.Default(c).Save()
+		}
+	}
+	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), err)
 }
 
 func (a *SettingController) updateUser(c *gin.Context) {

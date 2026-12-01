@@ -69,7 +69,23 @@ var (
 	cachedHostName    string
 	lastHardwareCheck time.Time
 	hardwareMutex     sync.RWMutex
+
+	statusCpuCache = struct {
+		sync.Mutex
+		sampledAt time.Time
+		percent   float64
+	}{}
+
+	geoVersionCacheMu sync.RWMutex
+	geoVersionCache   = make(map[string]cachedGeoVersion)
 )
+
+type cachedGeoVersion struct {
+	size      int64
+	modUnix   int64
+	version   string
+	checkedAt time.Time
+}
 
 const (
 	statusConnectionCountCacheTTL = 15 * time.Second
@@ -215,14 +231,20 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		T: now,
 	}
 
-	percents, err := cpu.Percent(0, false)
-	if err != nil {
-		logger.Warning("get cpu percent failed:", err)
-	} else if len(percents) == 0 {
-		logger.Warning("get cpu percent returned no values")
-	} else {
-		status.Cpu = percents[0]
+	statusCpuCache.Lock()
+	if statusCpuCache.sampledAt.IsZero() || now.Sub(statusCpuCache.sampledAt) >= 1500*time.Millisecond {
+		percents, err := cpu.Percent(0, false)
+		if err != nil {
+			logger.Warning("get cpu percent failed:", err)
+		} else if len(percents) == 0 {
+			logger.Warning("get cpu percent returned no values")
+		} else {
+			statusCpuCache.percent = percents[0]
+			statusCpuCache.sampledAt = now
+		}
 	}
+	status.Cpu = statusCpuCache.percent
+	statusCpuCache.Unlock()
 
 	// Use cached hardware properties to avoid heavy queries (WMI / /proc/cpuinfo) on every status poll
 	hardwareMutex.RLock()
@@ -341,7 +363,7 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		dest.Exists = true
 		dest.Size = uint64(info.Size())
 		dest.UpdatedAt = info.ModTime().Unix()
-		dest.Version = s.readGeoFileVersion(path)
+		dest.Version = s.readGeoFileVersionCached(path, info.Size(), info.ModTime().Unix())
 	}
 	fillGeoFileStatus(xray.GetGeoipPath(), &status.GeoFiles.GeoIP)
 	fillGeoFileStatus(xray.GetGeositePath(), &status.GeoFiles.GeoSite)
@@ -920,6 +942,27 @@ var (
 	geoResolving    = make(map[string]bool)
 	lastGeoResolve  = make(map[string]time.Time)
 )
+
+func (s *ServerService) readGeoFileVersionCached(path string, size, modUnix int64) string {
+	geoVersionCacheMu.RLock()
+	entry, ok := geoVersionCache[path]
+	geoVersionCacheMu.RUnlock()
+	if ok && entry.size == size && entry.modUnix == modUnix {
+		if entry.version != "" || time.Since(entry.checkedAt) < 60*time.Second {
+			return entry.version
+		}
+	}
+	v := s.readGeoFileVersion(path)
+	geoVersionCacheMu.Lock()
+	geoVersionCache[path] = cachedGeoVersion{
+		size:      size,
+		modUnix:   modUnix,
+		version:   v,
+		checkedAt: time.Now(),
+	}
+	geoVersionCacheMu.Unlock()
+	return v
+}
 
 func (s *ServerService) readGeoFileVersion(path string) string {
 	fileName := filepath.Base(path)

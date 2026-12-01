@@ -1,9 +1,11 @@
 package database
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	"x-ui/config"
@@ -499,10 +501,167 @@ func FactoryReset() error {
 	})
 }
 
-func ImportSQLiteToPostgres(sqlitePath string) error {
-	c := &gorm.Config{
-		Logger: logger.Discard,
+const migrationBatchSize = 200
+
+func copyTableBatch[T any](src, dst *gorm.DB, name string, transform func([]T), omitFields ...string) error {
+	var rows []T
+	if err := src.Find(&rows).Error; err != nil {
+		return fmt.Errorf("failed to read %s: %w", name, err)
 	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if transform != nil {
+		transform(rows)
+	}
+
+	// Build explicit column->value maps via GORM schema so fields with `gorm:"default:true"`
+	// (such as Enable, CanResetTraffic, CanViewLinks) preserve explicit `false` zero values
+	// instead of falling back to SQL column defaults during struct INSERT.
+	var sample T
+	stmt := &gorm.Statement{DB: dst}
+	if err := stmt.Parse(&sample); err != nil {
+		return fmt.Errorf("failed to parse schema for %s: %w", name, err)
+	}
+	omitSet := make(map[string]struct{}, len(omitFields))
+	for _, f := range omitFields {
+		omitSet[f] = struct{}{}
+	}
+	ctx := context.Background()
+	rowMaps := make([]map[string]interface{}, 0, len(rows))
+	for i := range rows {
+		rv := reflect.ValueOf(&rows[i]).Elem()
+		m := make(map[string]interface{}, len(stmt.Schema.Fields))
+		for _, field := range stmt.Schema.Fields {
+			if field.DBName == "" {
+				continue
+			}
+			if _, skip := omitSet[field.Name]; skip {
+				continue
+			}
+			if _, skip := omitSet[field.DBName]; skip {
+				continue
+			}
+			val, _ := field.ValueOf(ctx, rv)
+			m[field.DBName] = val
+		}
+		rowMaps = append(rowMaps, m)
+	}
+	for start := 0; start < len(rowMaps); start += migrationBatchSize {
+		end := start + migrationBatchSize
+		if end > len(rowMaps) {
+			end = len(rowMaps)
+		}
+		if err := dst.Table(stmt.Schema.Table).Create(rowMaps[start:end]).Error; err != nil {
+			return fmt.Errorf("failed to write %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func transferPanelData(src, dst *gorm.DB) error {
+	if err := copyTableBatch(src, dst, "users", func(users []model.User) {
+		for i := range users {
+			if users[i].Role == "" {
+				users[i].Role = "admin"
+			}
+			if users[i].Status == "" {
+				users[i].Status = "active"
+			}
+			if users[i].Permissions == "" && users[i].Role == "admin" {
+				users[i].Permissions = "*"
+			}
+			if users[i].AllowedInbounds == "" && users[i].Role == "admin" {
+				users[i].AllowedInbounds = "*"
+			}
+		}
+	}); err != nil {
+		return err
+	}
+
+	var userCount int64
+	if err := dst.Model(&model.User{}).Count(&userCount).Error; err != nil {
+		return fmt.Errorf("failed to verify users count: %w", err)
+	}
+	if userCount == 0 {
+		hashedPassword, err := crypto.HashPasswordAsBcrypt(defaultPassword)
+		if err != nil {
+			return fmt.Errorf("failed to hash default password: %w", err)
+		}
+		defaultAdmin := &model.User{
+			Username:        defaultUsername,
+			Password:        hashedPassword,
+			LoginSecret:     defaultSecret,
+			Role:            "admin",
+			Permissions:     "*",
+			AllowedInbounds: "*",
+			CanResetTraffic: true,
+			CanViewLinks:    true,
+			Status:          "active",
+		}
+		if err := dst.Create(defaultAdmin).Error; err != nil {
+			return fmt.Errorf("failed to create fallback admin user: %w", err)
+		}
+	}
+
+	if err := copyTableBatch[model.Node](src, dst, "nodes", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.Inbound](src, dst, "inbounds", nil, "ClientStats"); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.Setting](src, dst, "settings", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.OutboundTraffics](src, dst, "outbound_traffics", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.InboundClientIps](src, dst, "inbound_client_ips", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[xray.ClientTraffic](src, dst, "client_traffics", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.HistoryOfSeeders](src, dst, "history_of_seeders", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.NodeClient](src, dst, "node_clients", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.NodeClientLink](src, dst, "node_client_links", nil); err != nil {
+		return err
+	}
+	if err := copyTableBatch[model.ClientDevice](src, dst, "client_devices", nil); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateSQLiteFile(sqlitePath string) error {
+	f, err := os.Open(sqlitePath)
+	if err != nil {
+		return fmt.Errorf("failed to open source sqlite file: %w", err)
+	}
+	defer f.Close()
+	ok, err := IsSQLiteDB(f)
+	if err != nil {
+		return fmt.Errorf("failed to inspect source sqlite file: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("%s is not a valid SQLite database file", sqlitePath)
+	}
+	return nil
+}
+
+func ImportSQLiteToPostgres(sqlitePath string) error {
+	if db == nil {
+		return fmt.Errorf("target PostgreSQL database is not initialized")
+	}
+	if err := validateSQLiteFile(sqlitePath); err != nil {
+		return err
+	}
+
+	c := &gorm.Config{Logger: logger.Discard}
 	srcDB, err := gorm.Open(openSQLiteSimple(sqlitePath), c)
 	if err != nil {
 		return fmt.Errorf("failed to open source sqlite database: %w", err)
@@ -513,242 +672,114 @@ func ImportSQLiteToPostgres(sqlitePath string) error {
 	}
 	defer srcSql.Close()
 
-	// Auto-migrate source SQLite models first so any missing columns across older/newer x-ui schemas are populated with defaults
-	sourceModels := []interface{}{
-		&model.User{},
-		&model.Inbound{},
-		&model.OutboundTraffics{},
-		&model.Setting{},
-		&model.InboundClientIps{},
-		&xray.ClientTraffic{},
-		&model.HistoryOfSeeders{},
-		&model.NodeClient{},
-		&model.NodeClientLink{},
-		&model.ClientDevice{},
-		&model.Node{},
+	// Ensure older SQLite schemas have any newly added columns populated with defaults before copy.
+	for _, m := range allModels() {
+		if err := srcDB.AutoMigrate(m); err != nil {
+			return fmt.Errorf("failed to prepare source sqlite schema: %w", err)
+		}
 	}
-	for _, m := range sourceModels {
-		_ = srcDB.AutoMigrate(m)
-	}
+	_ = srcDB.Exec("PRAGMA wal_checkpoint(TRUNCATE);").Error
 
 	return ExecWithRetry(5, func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
-			// Clear existing data before import
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.ClientDevice{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.NodeClientLink{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.NodeClient{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.Node{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&xray.ClientTraffic{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.InboundClientIps{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.OutboundTraffics{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.Inbound{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.Setting{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.HistoryOfSeeders{})
-			tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(&model.User{})
-
-			// Copy Users with role & permission normalization
-			var users []model.User
-			if err := srcDB.Find(&users).Error; err == nil && len(users) > 0 {
-				for i := range users {
-					if users[i].Role == "" {
-						users[i].Role = "admin"
-					}
-					if users[i].Permissions == "" {
-						users[i].Permissions = "*"
-					}
-					if users[i].AllowedInbounds == "" {
-						users[i].AllowedInbounds = "*"
-					}
-					if users[i].Status == "" {
-						users[i].Status = "active"
-					}
-					users[i].CanResetTraffic = true
-				}
-				if err := tx.Create(&users).Error; err != nil {
-					return fmt.Errorf("failed to import users: %w", err)
+			// Clear existing destination rows in reverse dependency order.
+			deleteOrder := []interface{}{
+				&model.ClientDevice{},
+				&model.NodeClientLink{},
+				&model.NodeClient{},
+				&xray.ClientTraffic{},
+				&model.InboundClientIps{},
+				&model.OutboundTraffics{},
+				&model.Inbound{},
+				&model.Node{},
+				&model.Setting{},
+				&model.HistoryOfSeeders{},
+				&model.User{},
+			}
+			for _, m := range deleteOrder {
+				if err := tx.Session(&gorm.Session{AllowGlobalUpdate: true}).Where("1 = 1").Delete(m).Error; err != nil {
+					return fmt.Errorf("failed to clear target table: %w", err)
 				}
 			}
 
-			// Ensure at least one admin exists if source had no users
-			var userCount int64
-			tx.Model(&model.User{}).Count(&userCount)
-			if userCount == 0 {
-				_ = initUser()
+			if err := transferPanelData(srcDB, tx); err != nil {
+				return err
 			}
 
-			// Copy Inbounds (omit ClientStats association to avoid duplicate inserts)
-			var inbounds []model.Inbound
-			if err := srcDB.Find(&inbounds).Error; err == nil && len(inbounds) > 0 {
-				if err := tx.Omit("ClientStats").Create(&inbounds).Error; err != nil {
-					return fmt.Errorf("failed to import inbounds: %w", err)
-				}
+			// Sync serial sequences in PostgreSQL when applicable.
+			tablesWithSeq := []string{
+				"users", "inbounds", "settings", "client_traffics",
+				"outbound_traffics", "inbound_client_ips", "history_of_seeders",
+				"node_clients", "node_client_links", "client_devices", "nodes",
 			}
-
-			// Copy Settings
-			var settings []model.Setting
-			if err := srcDB.Find(&settings).Error; err == nil && len(settings) > 0 {
-				if err := tx.Create(&settings).Error; err != nil {
-					return fmt.Errorf("failed to import settings: %w", err)
-				}
-			}
-
-			// Copy OutboundTraffics
-			var outbounds []model.OutboundTraffics
-			if err := srcDB.Find(&outbounds).Error; err == nil && len(outbounds) > 0 {
-				if err := tx.Create(&outbounds).Error; err != nil {
-					return fmt.Errorf("failed to import outbound traffics: %w", err)
-				}
-			}
-
-			// Copy InboundClientIps
-			var clientIps []model.InboundClientIps
-			if err := srcDB.Find(&clientIps).Error; err == nil && len(clientIps) > 0 {
-				if err := tx.Create(&clientIps).Error; err != nil {
-					return fmt.Errorf("failed to import client ips: %w", err)
-				}
-			}
-
-			// Copy ClientTraffic
-			var traffics []xray.ClientTraffic
-			if err := srcDB.Find(&traffics).Error; err == nil && len(traffics) > 0 {
-				if err := tx.Create(&traffics).Error; err != nil {
-					return fmt.Errorf("failed to import client traffics: %w", err)
-				}
-			}
-
-			// Copy HistoryOfSeeders
-			var seeders []model.HistoryOfSeeders
-			if err := srcDB.Find(&seeders).Error; err == nil && len(seeders) > 0 {
-				if err := tx.Create(&seeders).Error; err != nil {
-					return fmt.Errorf("failed to import seeders: %w", err)
-				}
-			}
-
-			// Copy NodeClient
-			var nodeClients []model.NodeClient
-			if err := srcDB.Find(&nodeClients).Error; err == nil && len(nodeClients) > 0 {
-				if err := tx.Create(&nodeClients).Error; err != nil {
-					return fmt.Errorf("failed to import node clients: %w", err)
-				}
-			}
-
-			// Copy NodeClientLink
-			var nodeClientLinks []model.NodeClientLink
-			if err := srcDB.Find(&nodeClientLinks).Error; err == nil && len(nodeClientLinks) > 0 {
-				if err := tx.Create(&nodeClientLinks).Error; err != nil {
-					return fmt.Errorf("failed to import node client links: %w", err)
-				}
-			}
-
-			// Copy ClientDevice
-			var clientDevices []model.ClientDevice
-			if err := srcDB.Find(&clientDevices).Error; err == nil && len(clientDevices) > 0 {
-				if err := tx.Create(&clientDevices).Error; err != nil {
-					return fmt.Errorf("failed to import client devices: %w", err)
-				}
-			}
-
-			// Copy Node
-			var nodes []model.Node
-			if err := srcDB.Find(&nodes).Error; err == nil && len(nodes) > 0 {
-				if err := tx.Create(&nodes).Error; err != nil {
-					return fmt.Errorf("failed to import nodes: %w", err)
-				}
-			}
-
-			// Sync sequences in PostgreSQL
-			tablesWithSeq := []string{"users", "inbounds", "settings", "client_traffics", "outbound_traffics", "inbound_client_ips", "history_of_seeders", "node_clients", "node_client_links", "client_devices", "nodes"}
 			for _, t := range tablesWithSeq {
-				_ = tx.Exec(fmt.Sprintf("SELECT setval(pg_get_serial_sequence('%s', 'id'), coalesce(max(id), 1), max(id) IS NOT NULL) FROM \"%s\";", t, t)).Error
+				if err := tx.Exec(fmt.Sprintf(
+					"SELECT CASE WHEN pg_get_serial_sequence('%s', 'id') IS NOT NULL THEN setval(pg_get_serial_sequence('%s', 'id'), coalesce(max(id), 1), max(id) IS NOT NULL) END FROM \"%s\";",
+					t, t, t,
+				)).Error; err != nil {
+					return fmt.Errorf("failed to sync sequence for %s: %w", t, err)
+				}
 			}
-
 			return nil
 		})
 	})
 }
 
 func ExportPostgresToSQLite(targetPath string) error {
-	_ = os.Remove(targetPath)
-	_ = os.Remove(targetPath + "-wal")
-	_ = os.Remove(targetPath + "-shm")
+	if db == nil {
+		return fmt.Errorf("source PostgreSQL database is not initialized")
+	}
+
+	tmpPath := targetPath + ".migrating"
+	cleanupTemp := func() {
+		_ = os.Remove(tmpPath)
+		_ = os.Remove(tmpPath + "-wal")
+		_ = os.Remove(tmpPath + "-shm")
+	}
+	cleanupTemp()
+
+	success := false
+	defer func() {
+		if !success {
+			cleanupTemp()
+		}
+	}()
 
 	c := &gorm.Config{Logger: logger.Discard}
-	dstDB, err := gorm.Open(openSQLiteSimple(targetPath), c)
+	dstDB, err := gorm.Open(openSQLiteSimple(tmpPath), c)
 	if err != nil {
-		return fmt.Errorf("failed to create destination sqlite database: %w", err)
+		return fmt.Errorf("failed to create staging sqlite database: %w", err)
 	}
 	dstSql, err := dstDB.DB()
 	if err != nil {
-		return fmt.Errorf("failed to get sqlite handle: %w", err)
+		return fmt.Errorf("failed to get staging sqlite handle: %w", err)
 	}
-	defer dstSql.Close()
 
-	// Auto-migrate models into the destination SQLite database
-	models := []interface{}{
-		&model.User{},
-		&model.Inbound{},
-		&model.OutboundTraffics{},
-		&model.Setting{},
-		&model.InboundClientIps{},
-		&xray.ClientTraffic{},
-		&model.HistoryOfSeeders{},
-		&model.NodeClient{},
-		&model.NodeClientLink{},
-		&model.ClientDevice{},
-		&model.Node{},
-	}
-	for _, m := range models {
+	for _, m := range allModels() {
 		if err := dstDB.AutoMigrate(m); err != nil {
+			_ = dstSql.Close()
 			return fmt.Errorf("failed to auto-migrate table in export: %w", err)
 		}
 	}
 
-	// Copy data from Postgres into SQLite
-	var users []model.User
-	if err := db.Find(&users).Error; err == nil && len(users) > 0 {
-		_ = dstDB.Create(&users).Error
-	}
-	var nodes []model.Node
-	if err := db.Find(&nodes).Error; err == nil && len(nodes) > 0 {
-		_ = dstDB.Create(&nodes).Error
-	}
-	var inbounds []model.Inbound
-	if err := db.Find(&inbounds).Error; err == nil && len(inbounds) > 0 {
-		_ = dstDB.Omit("ClientStats").Create(&inbounds).Error
-	}
-	var settings []model.Setting
-	if err := db.Find(&settings).Error; err == nil && len(settings) > 0 {
-		_ = dstDB.Create(&settings).Error
-	}
-	var outbounds []model.OutboundTraffics
-	if err := db.Find(&outbounds).Error; err == nil && len(outbounds) > 0 {
-		_ = dstDB.Create(&outbounds).Error
-	}
-	var clientIps []model.InboundClientIps
-	if err := db.Find(&clientIps).Error; err == nil && len(clientIps) > 0 {
-		_ = dstDB.Create(&clientIps).Error
-	}
-	var traffics []xray.ClientTraffic
-	if err := db.Find(&traffics).Error; err == nil && len(traffics) > 0 {
-		_ = dstDB.Create(&traffics).Error
-	}
-	var seeders []model.HistoryOfSeeders
-	if err := db.Find(&seeders).Error; err == nil && len(seeders) > 0 {
-		_ = dstDB.Create(&seeders).Error
-	}
-	var nodeClients []model.NodeClient
-	if err := db.Find(&nodeClients).Error; err == nil && len(nodeClients) > 0 {
-		_ = dstDB.Create(&nodeClients).Error
-	}
-	var nodeClientLinks []model.NodeClientLink
-	if err := db.Find(&nodeClientLinks).Error; err == nil && len(nodeClientLinks) > 0 {
-		_ = dstDB.Create(&nodeClientLinks).Error
-	}
-	var clientDevices []model.ClientDevice
-	if err := db.Find(&clientDevices).Error; err == nil && len(clientDevices) > 0 {
-		_ = dstDB.Create(&clientDevices).Error
+	if err := dstDB.Transaction(func(tx *gorm.DB) error {
+		return transferPanelData(db, tx)
+	}); err != nil {
+		_ = dstSql.Close()
+		return err
 	}
 
 	_ = dstDB.Exec("PRAGMA wal_checkpoint(TRUNCATE);").Error
+	if err := dstSql.Close(); err != nil {
+		return fmt.Errorf("failed to close staging sqlite database: %w", err)
+	}
+
+	_ = os.Remove(targetPath + "-wal")
+	_ = os.Remove(targetPath + "-shm")
+	_ = os.Remove(targetPath)
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		return fmt.Errorf("failed to finalize sqlite export file: %w", err)
+	}
+	success = true
 	return nil
 }

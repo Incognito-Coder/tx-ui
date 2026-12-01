@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bufio"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,7 +55,12 @@ type pendingTrafficBatch struct {
 type Agent struct {
 	cfg AgentConfig
 
-	mu              sync.Mutex
+	// Lock ordering rule: always acquire configMu before mu if both are needed.
+	configMu      sync.Mutex
+	apiClient     *xray.XrayAPI
+	apiClientPort int
+
+	mu              sync.RWMutex
 	proc            *xray.Process
 	currentConfig   *xray.Config
 	currentHash     string
@@ -77,7 +84,16 @@ func NewAgent(cfg AgentConfig) *Agent {
 		cfg.Port = 62050
 	}
 	if cfg.DataDir == "" {
-		cfg.DataDir = filepath.Join(config.GetDBFolderPath(), "node")
+		baseDir := config.GetDBFolderPath()
+		portDir := filepath.Join(baseDir, fmt.Sprintf("node-%d", cfg.Port))
+		legacyDir := filepath.Join(baseDir, "node")
+		if _, err := os.Stat(portDir); err == nil || cfg.Port != 62050 {
+			cfg.DataDir = portDir
+		} else if _, err := os.Stat(legacyDir); err == nil {
+			cfg.DataDir = legacyDir
+		} else {
+			cfg.DataDir = portDir
+		}
 	}
 	return &Agent{
 		cfg:       cfg,
@@ -90,6 +106,14 @@ func (a *Agent) stateFilePath() string {
 	return filepath.Join(a.cfg.DataDir, "state.json")
 }
 
+func (a *Agent) xrayConfigFilePath() string {
+	return filepath.Join(a.cfg.DataDir, "config.json")
+}
+
+func (a *Agent) defaultErrorLogPath() string {
+	return filepath.Join(a.cfg.DataDir, "xray-error.log")
+}
+
 func (a *Agent) saveState(rawConfig json.RawMessage, hash string) {
 	if err := os.MkdirAll(a.cfg.DataDir, 0o750); err != nil {
 		logger.Warningf("node agent: mkdir data dir failed: %v", err)
@@ -100,8 +124,15 @@ func (a *Agent) saveState(rawConfig json.RawMessage, hash string) {
 	if err != nil {
 		return
 	}
-	if err := os.WriteFile(a.stateFilePath(), data, 0o600); err != nil {
-		logger.Warningf("node agent: save state failed: %v", err)
+	target := a.stateFilePath()
+	tmp := target + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		logger.Warningf("node agent: write state failed: %v", err)
+		return
+	}
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		logger.Warningf("node agent: save state rename failed: %v", err)
 	}
 }
 
@@ -229,11 +260,15 @@ func (a *Agent) Stop() {
 			_ = a.httpServer.Shutdown(ctx)
 			cancel()
 		}
-		a.mu.Lock()
-		if a.proc != nil && a.proc.IsRunning() {
-			_ = a.proc.Stop()
+		a.configMu.Lock()
+		a.closeAPIClientLocked()
+		a.mu.RLock()
+		proc := a.proc
+		a.mu.RUnlock()
+		if proc != nil && proc.IsRunning() {
+			_ = proc.Stop()
 		}
-		a.mu.Unlock()
+		a.configMu.Unlock()
 	})
 }
 
@@ -289,16 +324,22 @@ func writeJSON(w http.ResponseWriter, status int, payload interface{}) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
-		return
+func collectHostTelemetry() (cpuPct float64, memUsed uint64, memTotal uint64) {
+	if vals, err := cpu.Percent(0, false); err == nil && len(vals) > 0 {
+		cpuPct = vals[0]
 	}
+	if vm, err := mem.VirtualMemory(); err == nil && vm != nil {
+		memUsed = vm.Used
+		memTotal = vm.Total
+	}
+	return cpuPct, memUsed, memTotal
+}
 
-	a.mu.Lock()
-	running := a.proc != nil && a.proc.IsRunning()
-	xrayVer := ""
-	xrayErr := a.lastErr
+func (a *Agent) statusSnapshot() (running bool, xrayVer, xrayErr, hash string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	running = a.proc != nil && a.proc.IsRunning()
+	xrayErr = a.lastErr
 	if a.proc != nil {
 		xrayVer = a.proc.GetVersion()
 		if !running {
@@ -309,18 +350,18 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	hash := a.currentHash
-	a.mu.Unlock()
+	hash = a.currentHash
+	return running, xrayVer, xrayErr, hash
+}
 
-	cpuPct := 0.0
-	if vals, err := cpu.Percent(0, false); err == nil && len(vals) > 0 {
-		cpuPct = vals[0]
+func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
+		return
 	}
-	var memUsed, memTotal uint64
-	if vm, err := mem.VirtualMemory(); err == nil && vm != nil {
-		memUsed = vm.Used
-		memTotal = vm.Total
-	}
+
+	running, xrayVer, xrayErr, hash := a.statusSnapshot()
+	cpuPct, memUsed, memTotal := collectHostTelemetry()
 
 	writeJSON(w, http.StatusOK, HealthResponse{
 		Version:     config.GetVersion(),
@@ -365,37 +406,60 @@ func (a *Agent) handleStart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func sanitizeNodeXrayConfig(cfg *xray.Config) {
+func sanitizeNodeXrayConfig(cfg *xray.Config, dataDir string) {
 	if cfg == nil {
 		return
 	}
+	defaultErrLog := filepath.Join(dataDir, "xray-error.log")
+	_ = os.MkdirAll(dataDir, 0o750)
 
-	// Ensure log directories exist or fall back cleanly on the remote host.
+	// Ensure Xray log paths are writable and isolated per node data directory,
+	// falling back to <dataDir>/xray-error.log whenever error logging is left blank.
+	var logMap map[string]interface{}
 	if len(cfg.LogConfig) > 0 {
-		var logMap map[string]interface{}
-		if json.Unmarshal(cfg.LogConfig, &logMap) == nil && logMap != nil {
-			changed := false
-			for _, key := range []string{"access", "error"} {
-				if val, ok := logMap[key].(string); ok && val != "" && val != "none" {
-					dir := filepath.Dir(val)
-					if dir != "" && dir != "." {
-						if err := os.MkdirAll(dir, 0o750); err != nil {
-							logMap[key] = ""
-							changed = true
-						}
-					} else {
-						nodeLogDir := config.GetLogFolder()
-						_ = os.MkdirAll(nodeLogDir, 0o750)
-						logMap[key] = filepath.Join(nodeLogDir, filepath.Base(val))
-						changed = true
-					}
-				}
+		_ = json.Unmarshal(cfg.LogConfig, &logMap)
+	}
+	if logMap == nil {
+		logMap = make(map[string]interface{})
+	}
+	changed := false
+	for _, key := range []string{"error", "access"} {
+		val, _ := logMap[key].(string)
+		val = strings.TrimSpace(val)
+		if val == "none" {
+			continue
+		}
+		if val == "" {
+			if key == "error" {
+				logMap[key] = defaultErrLog
+				changed = true
 			}
-			if changed {
-				if raw, err := json.Marshal(logMap); err == nil {
-					cfg.LogConfig = raw
+			continue
+		}
+		if !filepath.IsAbs(val) {
+			logMap[key] = filepath.Join(dataDir, filepath.Base(val))
+			changed = true
+			continue
+		}
+		dir := filepath.Dir(val)
+		if dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				if key == "error" {
+					logMap[key] = defaultErrLog
+				} else {
+					logMap[key] = "none"
 				}
+				changed = true
 			}
+		}
+	}
+	if lvl, _ := logMap["loglevel"].(string); strings.TrimSpace(lvl) == "" {
+		logMap["loglevel"] = "warning"
+		changed = true
+	}
+	if changed || len(cfg.LogConfig) == 0 {
+		if raw, err := json.Marshal(logMap); err == nil {
+			cfg.LogConfig = raw
 		}
 	}
 
@@ -419,50 +483,100 @@ func sanitizeNodeXrayConfig(cfg *xray.Config) {
 	}
 }
 
+func (a *Agent) getAPIClientLocked(apiPort int) (*xray.XrayAPI, error) {
+	if apiPort <= 0 {
+		return nil, fmt.Errorf("invalid api port: %d", apiPort)
+	}
+	if a.apiClient != nil && a.apiClientPort == apiPort {
+		return a.apiClient, nil
+	}
+	a.closeAPIClientLocked()
+	client := &xray.XrayAPI{}
+	if err := client.Init(apiPort); err != nil {
+		return nil, err
+	}
+	a.apiClient = client
+	a.apiClientPort = apiPort
+	return client, nil
+}
+
+func (a *Agent) closeAPIClientLocked() {
+	if a.apiClient != nil {
+		a.apiClient.Close()
+		a.apiClient = nil
+		a.apiClientPort = 0
+	}
+}
+
 func (a *Agent) applyConfig(rawConfig json.RawMessage, hash string, force bool) (StartResponse, error) {
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+
+	// Fast path: identical hash already running avoids JSON decoding and Xray restart.
+	if !force && hash != "" {
+		a.mu.RLock()
+		if a.proc != nil && a.proc.IsRunning() && a.currentHash == hash {
+			ver := a.proc.GetVersion()
+			a.mu.RUnlock()
+			return StartResponse{
+				OK:          true,
+				XrayVersion: ver,
+				XrayRunning: true,
+				ConfigHash:  hash,
+			}, nil
+		}
+		a.mu.RUnlock()
+	}
+
 	cfg := &xray.Config{}
 	if err := json.Unmarshal(rawConfig, cfg); err != nil {
 		return StartResponse{}, fmt.Errorf("invalid xray config json: %w", err)
 	}
-	sanitizeNodeXrayConfig(cfg)
+	sanitizeNodeXrayConfig(cfg, a.cfg.DataDir)
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.mu.RLock()
+	oldProc := a.proc
+	prevHash := a.currentHash
+	a.mu.RUnlock()
 
-	if !force && a.proc != nil && a.proc.IsRunning() && a.currentHash == hash {
-		return StartResponse{
-			OK:          true,
-			XrayVersion: a.proc.GetVersion(),
-			XrayRunning: true,
-			ConfigHash:  a.currentHash,
-		}, nil
+	if oldProc != nil && oldProc.IsRunning() {
+		a.collectTrafficUnderConfigLock()
+		a.closeAPIClientLocked()
+		_ = oldProc.Stop()
+	} else {
+		a.closeAPIClientLocked()
 	}
 
-	if a.proc != nil && a.proc.IsRunning() {
-		a.collectLockedTraffic()
-		_ = a.proc.Stop()
+	if err := os.MkdirAll(a.cfg.DataDir, 0o750); err != nil {
+		return StartResponse{}, fmt.Errorf("prepare node data dir: %w", err)
 	}
 
-	a.manuallyStopped = false
-	proc := xray.NewProcess(cfg)
+	proc := xray.NewNodeProcess(cfg, a.xrayConfigFilePath())
 	if err := proc.Start(); err != nil {
+		a.mu.Lock()
 		a.lastErr = err.Error()
 		a.proc = proc
+		a.currentConfig = cfg
+		a.mu.Unlock()
 		return StartResponse{
 			OK:          false,
 			Error:       err.Error(),
 			XrayVersion: proc.GetVersion(),
 			XrayRunning: false,
-			ConfigHash:  a.currentHash,
+			ConfigHash:  prevHash,
 		}, err
 	}
 
+	a.mu.Lock()
+	a.manuallyStopped = false
 	a.proc = proc
 	a.currentConfig = cfg
 	a.currentHash = hash
 	a.lastConfigJSON = rawConfig
 	a.lastErr = ""
 	a.crashStrikes = 0
+	a.mu.Unlock()
+
 	a.saveState(rawConfig, hash)
 
 	return StartResponse{
@@ -478,14 +592,22 @@ func (a *Agent) handleStop(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		return
 	}
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+
 	a.mu.Lock()
 	a.manuallyStopped = true
-	var stopErr error
-	if a.proc != nil && a.proc.IsRunning() {
-		a.collectLockedTraffic()
-		stopErr = a.proc.Stop()
-	}
+	proc := a.proc
 	a.mu.Unlock()
+
+	var stopErr error
+	if proc != nil && proc.IsRunning() {
+		a.collectTrafficUnderConfigLock()
+		a.closeAPIClientLocked()
+		stopErr = proc.Stop()
+	} else {
+		a.closeAPIClientLocked()
+	}
 	if stopErr != nil {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": false, "error": stopErr.Error()})
 		return
@@ -548,24 +670,33 @@ func mergeTrafficBatches(existing *pendingTrafficBatch, traffics []*xray.Traffic
 	return existing
 }
 
-// collectLockedTraffic queries Xray StatsService (resetting Xray's counters) and merges
-// deltas into pendingTraffic so no traffic is lost across restarts or transient errors.
-// Caller must hold a.mu.
-func (a *Agent) collectLockedTraffic() (bool, *pendingTrafficBatch, []string) {
-	running := a.proc != nil && a.proc.IsRunning()
+// collectTrafficUnderConfigLock queries Xray StatsService using the pooled gRPC client
+// and merges deltas into pendingTraffic. Caller must hold a.configMu.
+func (a *Agent) collectTrafficUnderConfigLock() (bool, *pendingTrafficBatch, []string) {
+	a.mu.RLock()
+	proc := a.proc
+	a.mu.RUnlock()
+
+	running := proc != nil && proc.IsRunning()
 	var traffics []*xray.Traffic
 	var clientTraffics []*xray.ClientTraffic
 	var onlines []string
 
-	if running && a.proc.GetAPIPort() > 0 {
-		var api xray.XrayAPI
-		if err := api.Init(a.proc.GetAPIPort()); err == nil {
+	if running && proc.GetAPIPort() > 0 {
+		apiPort := proc.GetAPIPort()
+		if api, err := a.getAPIClientLocked(apiPort); err == nil {
 			t, ct, qErr := api.GetTraffic(true)
-			api.Close()
+			if qErr != nil {
+				// Reconnect once if pooled gRPC channel went stale.
+				a.closeAPIClientLocked()
+				if api2, err2 := a.getAPIClientLocked(apiPort); err2 == nil {
+					t, ct, qErr = api2.GetTraffic(true)
+				}
+			}
 			if qErr == nil {
 				traffics = t
 				clientTraffics = ct
-				seenOnline := make(map[string]struct{})
+				seenOnline := make(map[string]struct{}, len(ct))
 				for _, c := range ct {
 					if c.Email != "" && (c.Up+c.Down) > 0 {
 						if _, dup := seenOnline[c.Email]; !dup {
@@ -578,12 +709,14 @@ func (a *Agent) collectLockedTraffic() (bool, *pendingTrafficBatch, []string) {
 		}
 	}
 
+	a.mu.Lock()
 	merged := mergeTrafficBatches(a.pendingTraffic, traffics, clientTraffics, onlines)
 	if merged.BatchID != "" {
 		a.pendingTraffic = merged
 	} else {
 		a.pendingTraffic = nil
 	}
+	a.mu.Unlock()
 	return running, merged, onlines
 }
 
@@ -598,14 +731,20 @@ func (a *Agent) handleTraffic(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(&req)
 	}
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if a.pendingTraffic != nil && req.AckBatchID != "" && req.AckBatchID == a.pendingTraffic.BatchID {
-		a.pendingTraffic = nil
+	a.configMu.Lock()
+	if req.AckBatchID != "" {
+		a.mu.Lock()
+		if a.pendingTraffic != nil && req.AckBatchID == a.pendingTraffic.BatchID {
+			a.pendingTraffic = nil
+		}
+		a.mu.Unlock()
 	}
 
-	running, merged, onlines := a.collectLockedTraffic()
+	running, merged, onlines := a.collectTrafficUnderConfigLock()
+	a.configMu.Unlock()
+
+	_, xrayVer, xrayErr, currentHash := a.statusSnapshot()
+	cpuPct, memUsed, memTotal := collectHostTelemetry()
 
 	writeJSON(w, http.StatusOK, TrafficResponse{
 		BatchID:        merged.BatchID,
@@ -613,7 +752,14 @@ func (a *Agent) handleTraffic(w http.ResponseWriter, r *http.Request) {
 		ClientTraffics: merged.ClientTraffics,
 		OnlineClients:  onlines,
 		XrayRunning:    running,
-		ConfigHash:     a.currentHash,
+		ConfigHash:     currentHash,
+		Version:        config.GetVersion(),
+		XrayVersion:    xrayVer,
+		XrayError:      xrayErr,
+		CpuUsage:       cpuPct,
+		MemUsed:        memUsed,
+		MemTotal:       memTotal,
+		Uptime:         uint64(time.Since(a.startTime).Seconds()),
 	})
 }
 
@@ -629,20 +775,24 @@ func (a *Agent) handleHotSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
 
-	if a.proc == nil || !a.proc.IsRunning() || a.proc.GetAPIPort() <= 0 {
+	a.mu.RLock()
+	proc := a.proc
+	currentHash := a.currentHash
+	a.mu.RUnlock()
+
+	if proc == nil || !proc.IsRunning() || proc.GetAPIPort() <= 0 {
 		writeJSON(w, http.StatusOK, HotSyncResponse{OK: false, NeedRestart: true, Error: "xray is not running"})
 		return
 	}
 
-	var api xray.XrayAPI
-	if err := api.Init(a.proc.GetAPIPort()); err != nil {
+	api, err := a.getAPIClientLocked(proc.GetAPIPort())
+	if err != nil {
 		writeJSON(w, http.StatusOK, HotSyncResponse{OK: false, NeedRestart: true, Error: err.Error()})
 		return
 	}
-	defer api.Close()
 
 	applied := 0
 	for _, op := range req.Ops {
@@ -671,12 +821,13 @@ func (a *Agent) handleHotSync(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if opErr != nil {
+			a.closeAPIClientLocked()
 			writeJSON(w, http.StatusOK, HotSyncResponse{
 				OK:          false,
 				NeedRestart: true,
 				Applied:     applied,
 				Error:       opErr.Error(),
-				ConfigHash:  a.currentHash,
+				ConfigHash:  currentHash,
 			})
 			return
 		}
@@ -684,15 +835,68 @@ func (a *Agent) handleHotSync(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.NewConfigHash != "" {
+		a.mu.Lock()
 		a.currentHash = req.NewConfigHash
+		currentHash = req.NewConfigHash
+		a.mu.Unlock()
 	}
 
 	writeJSON(w, http.StatusOK, HotSyncResponse{
 		OK:          true,
 		NeedRestart: false,
 		Applied:     applied,
-		ConfigHash:  a.currentHash,
+		ConfigHash:  currentHash,
 	})
+}
+
+// readLastLines tails up to maxLines from the final maxBytes of path without reading the whole file into memory.
+func readLastLines(path string, maxLines int, maxBytes int64) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	size := info.Size()
+	if size == 0 {
+		return nil, nil
+	}
+
+	seeked := false
+	if maxBytes > 0 && size > maxBytes {
+		if _, err := f.Seek(size-maxBytes, io.SeekStart); err != nil {
+			return nil, err
+		}
+		seeked = true
+	}
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 16*1024), 512*1024)
+	if seeked && !scanner.Scan() {
+		return nil, scanner.Err()
+	}
+
+	ring := make([]string, 0, maxLines)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r\n")
+		if line == "" {
+			continue
+		}
+		if len(ring) < maxLines {
+			ring = append(ring, line)
+		} else {
+			copy(ring, ring[1:])
+			ring[len(ring)-1] = line
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return ring, err
+	}
+	return ring, nil
 }
 
 func (a *Agent) handleLogs(w http.ResponseWriter, r *http.Request) {
@@ -701,38 +905,71 @@ func (a *Agent) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	a.mu.Lock()
-	var xrayRes string
-	if a.proc != nil {
-		xrayRes = a.proc.GetResult()
+	limit := 200
+	if rawLim := strings.TrimSpace(r.URL.Query().Get("limit")); rawLim != "" {
+		if v, err := strconv.Atoi(rawLim); err == nil && v > 0 {
+			if v > 500 {
+				v = 500
+			}
+			limit = v
+		}
 	}
+
+	a.mu.RLock()
+	proc := a.proc
+	lastErr := a.lastErr
+	cfg := a.currentConfig
+	a.mu.RUnlock()
+
+	var xrayRes string
+	var procLines []string
+	if proc != nil {
+		xrayRes = proc.GetResult()
+		procLines = proc.GetRecentLogs(limit)
+	}
+	if xrayRes == "" && lastErr != "" {
+		xrayRes = lastErr
+	}
+
 	logPath := ""
-	if a.currentConfig != nil && len(a.currentConfig.LogConfig) > 0 {
+	explicitNone := false
+	if cfg != nil && len(cfg.LogConfig) > 0 {
 		var logMap map[string]interface{}
-		if json.Unmarshal(a.currentConfig.LogConfig, &logMap) == nil {
-			if ep, ok := logMap["error"].(string); ok && ep != "" && ep != "none" {
-				logPath = ep
+		if json.Unmarshal(cfg.LogConfig, &logMap) == nil && logMap != nil {
+			if ep, ok := logMap["error"].(string); ok {
+				ep = strings.TrimSpace(ep)
+				if ep == "none" {
+					explicitNone = true
+				} else if ep != "" {
+					logPath = ep
+				}
 			}
 		}
 	}
-	a.mu.Unlock()
+	if logPath == "" && !explicitNone {
+		logPath = a.defaultErrorLogPath()
+	}
 
 	var lines []string
+	source := ""
 	if logPath != "" {
-		if data, err := os.ReadFile(logPath); err == nil {
-			all := strings.Split(strings.TrimRight(string(data), "\r\n"), "\n")
-			if len(all) > 100 {
-				all = all[len(all)-100:]
-			}
-			lines = all
+		if tailed, err := readLastLines(logPath, limit, 128*1024); err == nil && len(tailed) > 0 {
+			lines = tailed
+			source = "file"
 		}
 	}
-	if len(lines) == 0 && xrayRes != "" {
+	if len(lines) == 0 && len(procLines) > 0 {
+		lines = procLines
+		source = "buffer"
+	} else if len(lines) == 0 && xrayRes != "" {
 		lines = []string{xrayRes}
+		source = "status"
 	}
 
 	writeJSON(w, http.StatusOK, LogsResponse{
 		Lines:      lines,
 		XrayResult: xrayRes,
+		LogPath:    logPath,
+		Source:     source,
 	})
 }

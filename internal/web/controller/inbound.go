@@ -55,12 +55,56 @@ func (a *InboundController) initRouter(g *gin.RouterGroup) {
 	g.POST("/reorder", a.reorderInbounds)
 }
 
+func (a *InboundController) grantInboundAccess(c *gin.Context, user *model.User, inboundId int) {
+	if user == nil || user.IsAdmin() || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
+		return
+	}
+	var ids []int
+	if jsonErr := json.Unmarshal([]byte(user.AllowedInbounds), &ids); jsonErr == nil {
+		ids = append(ids, inboundId)
+		b, _ := json.Marshal(ids)
+		user.AllowedInbounds = string(b)
+	} else {
+		user.AllowedInbounds = fmt.Sprintf("%s, %d", user.AllowedInbounds, inboundId)
+	}
+	database.GetDB().Model(&model.User{}).Where("id = ?", user.Id).Update("allowed_inbounds", user.AllowedInbounds)
+	session.SetLoginUser(c, user)
+}
+
+func (a *InboundController) canAccessEmail(user *model.User, email string) bool {
+	if user == nil {
+		return false
+	}
+	if user.IsAdmin() || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
+		return true
+	}
+	if ct, err := a.inboundService.GetClientTrafficByEmail(email); err == nil && ct != nil && ct.InboundId > 0 {
+		return user.CanAccessInbound(ct.InboundId)
+	}
+	var inboundIds []int
+	if db := database.GetDB(); db != nil {
+		_ = db.Table("node_client_links").
+			Joins("JOIN node_clients ON node_clients.id = node_client_links.node_client_id").
+			Where("node_clients.email = ?", email).
+			Pluck("node_client_links.inbound_id", &inboundIds).Error
+	}
+	for _, ibId := range inboundIds {
+		if user.CanAccessInbound(ibId) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *InboundController) getInbounds(c *gin.Context) {
-	user := session.GetLoginUser(c)
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	var inbounds []*model.Inbound
 	var err error
 
-	if user == nil || user.IsAdmin() || user.Role == "viewer" || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
+	if user.IsAdmin() || user.Role == "viewer" || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
 		inbounds, err = a.inboundService.GetAllInbounds()
 	} else {
 		all, e := a.inboundService.GetAllInbounds()
@@ -94,8 +138,11 @@ func (a *InboundController) getInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "get"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() && !user.CanAccessInbound(id) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
+	if !user.IsAdmin() && !user.CanAccessInbound(id) {
 		pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this inbound")
 		return
 	}
@@ -112,7 +159,15 @@ func (a *InboundController) getInbound(c *gin.Context) {
 }
 
 func (a *InboundController) getClientTraffics(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	email := c.Param("email")
+	if !a.canAccessEmail(user, email) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
+		return
+	}
 	clientTraffics, err := a.inboundService.GetClientTrafficByEmail(email)
 	if err != nil {
 		jsonMsg(c, "Error getting traffics", err)
@@ -122,22 +177,32 @@ func (a *InboundController) getClientTraffics(c *gin.Context) {
 }
 
 func (a *InboundController) getClientTrafficsById(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	id := c.Param("id")
 	clientTraffics, err := a.inboundService.GetClientTrafficByID(id)
 	if err != nil {
 		jsonMsg(c, "Error getting traffics", err)
 		return
 	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		filtered := clientTraffics[:0]
+		for _, ct := range clientTraffics {
+			if user.CanAccessInbound(ct.InboundId) {
+				filtered = append(filtered, ct)
+			}
+		}
+		clientTraffics = filtered
+	}
 	jsonObj(c, clientTraffics, nil)
 }
 
 func (a *InboundController) addInbound(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("inbounds:create") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: cannot create inbounds")
-			return
-		}
+	user := requireStaffWrite(c, "inbounds:create", 0, "Permission denied: cannot create inbounds")
+	if user == nil {
+		return
 	}
 	inbound := &model.Inbound{}
 	err := c.ShouldBind(inbound)
@@ -145,9 +210,7 @@ func (a *InboundController) addInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.create"), err)
 		return
 	}
-	if user != nil {
-		inbound.UserId = user.Id
-	}
+	inbound.UserId = user.Id
 	if inbound.Listen == "" || inbound.Listen == "0.0.0.0" || inbound.Listen == "::" || inbound.Listen == "::0" {
 		inbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
 	} else {
@@ -161,18 +224,7 @@ func (a *InboundController) addInbound(c *gin.Context) {
 	inbound, needRestart, err = a.inboundService.AddInbound(inbound)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.create"), inbound, err)
 	if err == nil {
-		if user != nil && !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
-			var ids []int
-			if jsonErr := json.Unmarshal([]byte(user.AllowedInbounds), &ids); jsonErr == nil {
-				ids = append(ids, inbound.Id)
-				b, _ := json.Marshal(ids)
-				user.AllowedInbounds = string(b)
-			} else {
-				user.AllowedInbounds = fmt.Sprintf("%s, %d", user.AllowedInbounds, inbound.Id)
-			}
-			database.GetDB().Model(&model.User{}).Where("id = ?", user.Id).Update("allowed_inbounds", user.AllowedInbounds)
-			session.SetLoginUser(c, user)
-		}
+		a.grantInboundAccess(c, user, inbound.Id)
 		if needRestart {
 			a.xrayService.SetToNeedRestart()
 		}
@@ -185,12 +237,8 @@ func (a *InboundController) delInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "delete"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("inbounds:delete") || !user.CanAccessInbound(id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete inbound")
-			return
-		}
+	if requireStaffWrite(c, "inbounds:delete", id, "Permission denied to delete inbound") == nil {
+		return
 	}
 	needRestart := true
 	needRestart, err = a.inboundService.DelInbound(id)
@@ -206,12 +254,8 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("inbounds:edit") && !user.HasPermission("inbounds:update")) || !user.CanAccessInbound(id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to update inbound")
-			return
-		}
+	if requireStaffWrite(c, "inbounds:edit", id, "Permission denied to update inbound") == nil {
+		return
 	}
 	inbound := &model.Inbound{
 		Id: id,
@@ -230,7 +274,15 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 }
 
 func (a *InboundController) getClientIps(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	email := c.Param("email")
+	if !a.canAccessEmail(user, email) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
+		return
+	}
 
 	ips, err := a.inboundService.GetInboundClientIps(email)
 	if err != nil || ips == "" {
@@ -243,6 +295,14 @@ func (a *InboundController) getClientIps(c *gin.Context) {
 
 func (a *InboundController) clearClientIps(c *gin.Context) {
 	email := c.Param("email")
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to clear client IP logs")
+	if user == nil {
+		return
+	}
+	if !a.canAccessEmail(user, email) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
+		return
+	}
 
 	err := a.inboundService.ClearClientIps(email)
 	if err != nil {
@@ -259,12 +319,8 @@ func (a *InboundController) addInboundClient(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:create") || !user.CanAccessInbound(data.Id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to add client to this inbound")
-			return
-		}
+	if requireStaffWrite(c, "clients:create", data.Id, "Permission denied to add client to this inbound") == nil {
+		return
 	}
 
 	needRestart := true
@@ -289,12 +345,8 @@ func (a *InboundController) delInboundClient(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:delete") || !user.CanAccessInbound(id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete client from this inbound")
-			return
-		}
+	if requireStaffWrite(c, "clients:delete", id, "Permission denied to delete client from this inbound") == nil {
+		return
 	}
 	clientId := c.Param("clientId")
 
@@ -323,12 +375,13 @@ func (a *InboundController) updateInboundClient(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || (!user.HasPermission("clients:edit") && !user.HasPermission("clients:update")) || (inbound.Id > 0 && !user.CanAccessInbound(inbound.Id)) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to update client")
-			return
-		}
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to update client")
+	if user == nil {
+		return
+	}
+	if !user.IsAdmin() && !user.CanAccessInbound(inbound.Id) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: inbound is outside your allowed scope")
+		return
 	}
 
 	needRestart := true
@@ -353,12 +406,10 @@ func (a *InboundController) resetClientTraffic(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if !user.CanResetTraffic || user.Role == "viewer" || !user.CanAccessInbound(id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: traffic reset not allowed")
-			return
-		}
+	if requireUserPermission(c, func(u *model.User) bool {
+		return u.IsAdmin() || (u.Role != "viewer" && u.CanResetTraffic && u.CanAccessInbound(id))
+	}, "Permission denied: traffic reset not allowed") == nil {
+		return
 	}
 	email := c.Param("email")
 
@@ -377,9 +428,7 @@ func (a *InboundController) resetClientTraffic(c *gin.Context) {
 }
 
 func (a *InboundController) resetAllTraffics(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: admin role required")
+	if requireAdminUser(c) == nil {
 		return
 	}
 	err := a.inboundService.ResetAllTraffics()
@@ -398,12 +447,10 @@ func (a *InboundController) resetAllClientTraffics(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if !user.CanResetTraffic || user.Role == "viewer" || !user.CanAccessInbound(id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: traffic reset not allowed")
-			return
-		}
+	if requireUserPermission(c, func(u *model.User) bool {
+		return u.IsAdmin() || (u.Role != "viewer" && u.CanResetTraffic && u.CanAccessInbound(id))
+	}, "Permission denied: traffic reset not allowed") == nil {
+		return
 	}
 
 	err = a.inboundService.ResetAllClientTraffics(id)
@@ -425,12 +472,9 @@ func (a *InboundController) resetAllClientTraffics(c *gin.Context) {
 }
 
 func (a *InboundController) importInbound(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("inbounds:create") {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to import inbounds")
-			return
-		}
+	user := requireStaffWrite(c, "inbounds:create", 0, "Permission denied to import inbounds")
+	if user == nil {
+		return
 	}
 	inbound := &model.Inbound{}
 	err := json.Unmarshal([]byte(c.PostForm("data")), inbound)
@@ -439,9 +483,7 @@ func (a *InboundController) importInbound(c *gin.Context) {
 		return
 	}
 	inbound.Id = 0
-	if user != nil {
-		inbound.UserId = user.Id
-	}
+	inbound.UserId = user.Id
 	if inbound.Listen == "" || inbound.Listen == "0.0.0.0" || inbound.Listen == "::" || inbound.Listen == "::0" {
 		inbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
 	} else {
@@ -460,18 +502,7 @@ func (a *InboundController) importInbound(c *gin.Context) {
 	inbound, needRestart, err = a.inboundService.AddInbound(inbound)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.create"), inbound, err)
 	if err == nil {
-		if user != nil && !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
-			var ids []int
-			if jsonErr := json.Unmarshal([]byte(user.AllowedInbounds), &ids); jsonErr == nil {
-				ids = append(ids, inbound.Id)
-				b, _ := json.Marshal(ids)
-				user.AllowedInbounds = string(b)
-			} else {
-				user.AllowedInbounds = fmt.Sprintf("%s, %d", user.AllowedInbounds, inbound.Id)
-			}
-			database.GetDB().Model(&model.User{}).Where("id = ?", user.Id).Update("allowed_inbounds", user.AllowedInbounds)
-			session.SetLoginUser(c, user)
-		}
+		a.grantInboundAccess(c, user, inbound.Id)
 		if needRestart {
 			a.xrayService.SetToNeedRestart()
 		}
@@ -484,12 +515,8 @@ func (a *InboundController) delDepletedClients(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:delete") || !user.CanAccessInbound(id) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete depleted clients")
-			return
-		}
+	if requireStaffWrite(c, "clients:delete", id, "Permission denied to delete depleted clients") == nil {
+		return
 	}
 	err = a.inboundService.DelDepletedClients(id)
 	if err != nil {
@@ -500,36 +527,79 @@ func (a *InboundController) delDepletedClients(c *gin.Context) {
 }
 
 func (a *InboundController) onlines(c *gin.Context) {
-	jsonObj(c, a.inboundService.GetOnlineClients(), nil)
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
+	all := a.inboundService.GetOnlineClients()
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		filtered := make([]string, 0, len(all))
+		for _, email := range all {
+			if a.canAccessEmail(user, email) {
+				filtered = append(filtered, email)
+			}
+		}
+		all = filtered
+	}
+	jsonObj(c, all, nil)
 }
 
 func (a *InboundController) depleted(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	depletedClients, err := a.inboundService.GetDepletedClients()
 	if err != nil {
 		jsonMsg(c, "Error getting depleted clients", err)
 		return
 	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		filtered := make([]string, 0, len(depletedClients))
+		for _, email := range depletedClients {
+			if a.canAccessEmail(user, email) {
+				filtered = append(filtered, email)
+			}
+		}
+		depletedClients = filtered
+	}
 	jsonObj(c, depletedClients, nil)
 }
 
 func (a *InboundController) disabled(c *gin.Context) {
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	disabledClients, err := a.inboundService.GetDisabledClients()
 	if err != nil {
 		jsonMsg(c, "Error getting disabled clients", err)
 		return
 	}
+	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
+		filtered := make([]string, 0, len(disabledClients))
+		for _, email := range disabledClients {
+			if a.canAccessEmail(user, email) {
+				filtered = append(filtered, email)
+			}
+		}
+		disabledClients = filtered
+	}
 	jsonObj(c, disabledClients, nil)
 }
 
 func (a *InboundController) updateClientTraffic(c *gin.Context) {
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if !user.CanResetTraffic || user.Role == "viewer" {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to modify client traffic")
-			return
-		}
-	}
 	email := c.Param("email")
+	user := requireUserPermission(c, func(u *model.User) bool {
+		return u.IsAdmin() || (u.Role != "viewer" && u.CanResetTraffic)
+	}, "Permission denied to modify client traffic")
+	if user == nil {
+		return
+	}
+	if !a.canAccessEmail(user, email) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Access denied to modify this client traffic")
+		return
+	}
 
 	// Define the request structure for traffic update
 	type TrafficUpdateRequest struct {
@@ -559,12 +629,8 @@ func (a *InboundController) delInboundClientByEmail(c *gin.Context) {
 		jsonMsg(c, "Invalid inbound ID", err)
 		return
 	}
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" || !user.HasPermission("clients:delete") || !user.CanAccessInbound(inboundId) {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete client by email")
-			return
-		}
+	if requireStaffWrite(c, "clients:delete", inboundId, "Permission denied to delete client by email") == nil {
+		return
 	}
 
 	email := c.Param("email")
@@ -637,12 +703,11 @@ func (a *InboundController) reorderInbounds(c *gin.Context) {
 		return
 	}
 
-	user := session.GetLoginUser(c)
-	if user != nil && !user.IsAdmin() {
-		if user.Role == "viewer" {
-			pureJsonMsg(c, http.StatusForbidden, false, "Permission denied: viewer cannot reorder inbounds")
-			return
-		}
+	user := requireStaffWrite(c, "inbounds:edit", 0, "Permission denied: cannot reorder inbounds")
+	if user == nil {
+		return
+	}
+	if !user.IsAdmin() {
 		for _, id := range body.Ids {
 			if !user.CanAccessInbound(id) {
 				pureJsonMsg(c, http.StatusForbidden, false, fmt.Sprintf("Permission denied: inbound %d is not in your allowed scope", id))
@@ -650,19 +715,19 @@ func (a *InboundController) reorderInbounds(c *gin.Context) {
 			}
 		}
 	}
-	// load user's inbounds ids
-	inbounds, err := a.inboundService.GetInbounds(user.Id)
+
+	inbounds, err := a.inboundService.GetAllInbounds()
 	if err != nil {
 		jsonMsg(c, "Reorder Inbounds", err)
 		return
 	}
-	validIds := make(map[int]bool)
+	validIds := make(map[int]bool, len(inbounds))
 	for _, ib := range inbounds {
 		validIds[ib.Id] = true
 	}
 	for _, id := range body.Ids {
 		if !validIds[id] {
-			jsonMsg(c, "Reorder Inbounds", fmt.Errorf("inbound id %d not found or not owned by user", id))
+			jsonMsg(c, "Reorder Inbounds", fmt.Errorf("inbound id %d not found", id))
 			return
 		}
 	}

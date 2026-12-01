@@ -16,6 +16,10 @@ type AmneziaWGJob struct {
 	inboundService service.InboundService
 	settingService service.SettingService
 	xrayService    service.XrayService
+
+	hasCachedTpl  bool
+	lastTemplate  string
+	lastOutbounds []amneziawgnet.OutboundDesired
 }
 
 // NewAmneziaWGJob creates a new AmneziaWG reconcile job instance.
@@ -68,7 +72,13 @@ func (j *AmneziaWGJob) desiredOutboundInstances() ([]amneziawgnet.OutboundDesire
 	if err != nil {
 		return nil, err
 	}
+	if j.hasCachedTpl && template == j.lastTemplate {
+		return j.lastOutbounds, nil
+	}
 	if template == "" {
+		j.hasCachedTpl = true
+		j.lastTemplate = ""
+		j.lastOutbounds = nil
 		return nil, nil
 	}
 	cfg := &xray.Config{}
@@ -76,6 +86,9 @@ func (j *AmneziaWGJob) desiredOutboundInstances() ([]amneziawgnet.OutboundDesire
 		return nil, err
 	}
 	if len(cfg.OutboundConfigs) == 0 {
+		j.hasCachedTpl = true
+		j.lastTemplate = template
+		j.lastOutbounds = nil
 		return nil, nil
 	}
 	var raws []json.RawMessage
@@ -112,5 +125,8 @@ func (j *AmneziaWGJob) desiredOutboundInstances() ([]amneziawgnet.OutboundDesire
 			},
 		})
 	}
+	j.hasCachedTpl = true
+	j.lastTemplate = template
+	j.lastOutbounds = out
 	return out, nil
 }

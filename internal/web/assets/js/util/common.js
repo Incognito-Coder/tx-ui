@@ -192,3 +192,43 @@ function buildURL({host, port, isTLS, base, path}) {
 
     return `${protocol}//${host}${port}${base}${path}`;
 }
+
+// Shared panel RBAC permission evaluator mirroring model.User.HasPermission on the backend.
+const XuiPerms = {
+    parse(user) {
+        if (!user || user.isViewer || user.role === 'viewer') return [];
+        const raw = user.permissions;
+        if (!raw || raw === '*') return ['*'];
+        if (Array.isArray(raw)) return raw;
+        try {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) return parsed;
+        } catch (e) {}
+        return String(raw).split(',').map(s => s.trim()).filter(Boolean);
+    },
+    has(user, perm) {
+        if (!user) return false;
+        if (user.isAdmin || user.role === 'admin') return true;
+        if (user.isViewer || user.role === 'viewer') {
+            if (perm.startsWith('database:') || perm.startsWith('xray:') || perm.startsWith('geofiles:')) return false;
+            return perm === 'clients:view_links' || perm === 'clients:view_qr' || perm === 'clients:export' ||
+                perm.endsWith(':read') || perm.endsWith(':view') || perm.endsWith(':get');
+        }
+        const perms = this.parse(user);
+        const [reqRes, reqAct] = String(perm).split(':');
+        return perms.some(p => {
+            p = String(p).trim();
+            if (p === '*' || p === perm) return true;
+            if (p.endsWith(':*') && perm.startsWith(p.slice(0, -1))) return true;
+            const [pRes, pAct] = p.split(':');
+            if (pRes && pRes === reqRes) {
+                if ((pAct === 'edit' || pAct === 'update') && (reqAct === 'edit' || reqAct === 'update')) return true;
+                if (pAct === 'write' && ['create', 'edit', 'update', 'delete'].includes(reqAct)) return true;
+            }
+            return false;
+        });
+    },
+    isFullInboundScope(user) {
+        return !!(user && (user.isAdmin || !user.allowedInbounds || user.allowedInbounds === '*'));
+    }
+};

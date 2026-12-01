@@ -23,8 +23,9 @@ import (
 )
 
 var (
-	clientIPRegex    = regexp.MustCompile(`from (?:tcp:|udp:)?\[?([0-9a-fA-F\.:]+)\]?:\d+ accepted`)
-	clientEmailRegex = regexp.MustCompile(`email: (.+)$`)
+	clientIPRegex        = regexp.MustCompile(`from (?:tcp:|udp:)?\[?([0-9a-fA-F\.:]+)\]?:\d+ accepted`)
+	clientEmailRegex     = regexp.MustCompile(`email: (.+)$`)
+	limitIPPositiveRegex = regexp.MustCompile(`"limitIp"\s*:\s*[1-9]`)
 
 	cachedF2bInstalled bool
 	lastF2bCheck       time.Time
@@ -33,6 +34,8 @@ var (
 
 type CheckClientIpJob struct {
 	lastClear          int64
+	lastLogPathCheck   int64
+	cachedLogAvailable bool
 	disAllowedIps      []string
 	accessLogOffset    int64
 	accessLogFileInfo  os.FileInfo
@@ -48,25 +51,36 @@ func NewCheckClientIpJob() *CheckClientIpJob {
 }
 
 func (j *CheckClientIpJob) Run() {
+	nowUnix := time.Now().Unix()
 	if j.lastClear == 0 {
-		j.lastClear = time.Now().Unix()
+		j.lastClear = nowUnix
 	}
 
 	shouldClearAccessLog := false
 	iplimitActive := j.hasLimitIp()
-	f2bInstalled := j.checkFail2BanInstalled()
-	isAccessLogAvailable := j.checkAccessLogAvailable(iplimitActive)
 
-	if iplimitActive && f2bInstalled && isAccessLogAvailable {
-		shouldClearAccessLog = j.processLogFile()
+	var isAccessLogAvailable bool
+	if iplimitActive || j.lastLogPathCheck == 0 || nowUnix-j.lastLogPathCheck >= 60 {
+		j.cachedLogAvailable = j.checkAccessLogAvailable(iplimitActive)
+		j.lastLogPathCheck = nowUnix
+	}
+	isAccessLogAvailable = j.cachedLogAvailable
+
+	if iplimitActive {
+		f2bInstalled := j.checkFail2BanInstalled()
+		if f2bInstalled && isAccessLogAvailable {
+			shouldClearAccessLog = j.processLogFile()
+		} else {
+			j.resetAccessLogCache()
+			if !f2bInstalled {
+				logger.Warning("[LimitIP] Fail2Ban is not installed, Please install Fail2Ban from the x-ui bash menu.")
+			}
+		}
 	} else {
 		j.resetAccessLogCache()
-		if iplimitActive && !f2bInstalled {
-			logger.Warning("[LimitIP] Fail2Ban is not installed, Please install Fail2Ban from the x-ui bash menu.")
-		}
 	}
 
-	if shouldClearAccessLog || (isAccessLogAvailable && time.Now().Unix()-j.lastClear > 3600) {
+	if shouldClearAccessLog || (isAccessLogAvailable && nowUnix-j.lastClear > 3600) {
 		j.clearAccessLog()
 	}
 }
@@ -116,25 +130,24 @@ func (j *CheckClientIpJob) resetAccessLogCache() {
 
 func (j *CheckClientIpJob) hasLimitIp() bool {
 	db := database.GetDB()
-	var inbounds []*model.Inbound
+	var rawSettings []string
 
-	err := db.Model(model.Inbound{}).Find(&inbounds).Error
+	err := db.Model(&model.Inbound{}).Select("settings").Where("enable = ?", true).Pluck("settings", &rawSettings).Error
 	if err != nil {
 		return false
 	}
 
-	for _, inbound := range inbounds {
-		if inbound.Settings == "" {
+	for _, raw := range rawSettings {
+		if raw == "" || !limitIPPositiveRegex.MatchString(raw) {
 			continue
 		}
 
 		settings := map[string][]model.Client{}
-		json.Unmarshal([]byte(inbound.Settings), &settings)
-		clients := settings["clients"]
-
-		for _, client := range clients {
-			limitIp := client.LimitIP
-			if limitIp > 0 {
+		if err := json.Unmarshal([]byte(raw), &settings); err != nil {
+			continue
+		}
+		for _, client := range settings["clients"] {
+			if client.LimitIP > 0 {
 				return true
 			}
 		}

@@ -326,9 +326,11 @@ location /sub {
 
 ## Features
 
+- **远程节点与多面板按端口隔离 (`/panel/nodes`)**：将入站流量分配至运行轻量级 `x-ui node` 代理的外部服务器，同时保持面板集中管理用户、流量配额、到期时间、在线限制与订阅分发。支持按端口隔离服务 (`x-ui-node-<port>`) 与独立配置/日志目录 (`/etc/x-ui/node-<port>`)，允许多个独立面板安全共用同一台节点主机；配备单次往返遥测、批量流量提交与面板内远程 Xray 实时日志查看。
+- **终端节点控制与 SQLite ↔ PostgreSQL 安全迁移**：通过命令行管理单端口及多端口节点实例 (`x-ui node list|status|start|stop|restart|log|info|uninstall`，交互菜单选项 29)，兼容 `systemd`、OpenWrt `procd` 与 Alpine `openrc`；支持通过 `x-ui migrate sqlite-to-pg`、`x-ui migrate pg-to-sqlite` 与 `x-ui migrate test-pg` 在切换前验证连通性并完整保留布尔默认值进行事务级数据库迁移。
 - **内置订阅模版实时编辑器与即时预览**：集成 CodeMirror 代码编辑器与即时沙盒预览 iframe (`/previewSubTemplate`)，支持 HTML 与 Go 模板高亮、语法校验及热更新无需重启。
-- **PostgreSQL 多引擎数据库支持 (GORM)**：全面支持 PostgreSQL 与 SQLite 双引擎，具备高性能连接池，支持通过 `XUI_DB_TYPE=postgres`、环境变量或命令行交互菜单 (`x-ui database`) 快速切换。
-- **多管理员权限管理 (RBAC) 与入站范围控制**：支持 `admin`、`staff` 和 `viewer` 分级角色、入站范围隔离 (`AllowedInbounds`)、细粒度操作权限（备份/恢复、Xray 核心控制、Geo 更新、流量重置）与只读保护，配备独立 403 页面。
+- **PostgreSQL 多引擎数据库支持 (GORM)**：全面支持 PostgreSQL 与 SQLite 双引擎，具备高性能连接池，支持通过 `XUI_DB_TYPE=postgres`、环境变量或命令行交互菜单 (`x-ui database` / `x-ui migrate`) 快速切换。
+- **强化多管理员权限管理 (RBAC) 与入站范围控制**：支持 `admin`、`staff` 与 `viewer` 分级角色并采用默认拒绝 (fail-closed) 校验，提供权限预设、多选入站范围 (`AllowedInbounds`)、细粒度操作权限、自助修改密码 (`/panel/setting/updateSelfPassword`) 与最后管理员防降级保护，配备独立 403 页面。
 - **客户端直连 URI 与二维码快捷复制**：只读与普通员工可直接从客户端表格中一键复制连接 URI (`vless://`、`vmess://`、`trojan://`、`wg://` 等) 或查看单入站/多入站二维码。
 - **WireGuard 出站配置解析 (`wireguard://` 与 `.conf`)**：出站弹窗原生支持直接上传 `.conf` 配置文件并自动提取各项参数。
 - **一键恢复出厂设置 (Factory Reset)**：支持通过命令行 `x-ui reset`（脚本选项 28）或网页端数据库维护一键重置，自动销毁所有活动会话并重定向登录。
