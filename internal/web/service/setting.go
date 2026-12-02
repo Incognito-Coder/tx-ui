@@ -592,6 +592,9 @@ func (s *SettingService) SetWarp(data string) error {
 func (s *SettingService) GetIpLimitEnable() (bool, error) {
 	accessLogPath, err := xray.GetAccessLogPath()
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
 		return false, err
 	}
 	return (accessLogPath != "none" && accessLogPath != ""), nil

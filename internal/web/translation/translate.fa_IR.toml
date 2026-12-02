@@ -582,6 +582,7 @@ telegramBotLanguage = "زبان ربات تلگرام"
 
 [pages.xray]
 title = "پیکربندی ایکس\u200cری"
+infoDesc = "برای اعمال تغییرات در این بخش باید پس از ذخیره کردن، Xray را ریستارت کنید."
 minClientVersion = "حداقل نسخه کلاینت"
 minClientVersionPlaceholder = "26.3.27 (پیش\u200cفرض Xray)"
 save = "ذخیره"

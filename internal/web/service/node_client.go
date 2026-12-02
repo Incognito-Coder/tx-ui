@@ -2026,7 +2026,7 @@ func (s *NodeClientService) autoRenewWithSession(db *gorm.DB, callerHS *HotSyncS
 			ownHS = true
 		}
 		for i := range renewed {
-			hs.AddNodeClient(&renewed[i].inbound, &renewed[i].nc, renewed[i].flow, tx)
+			hs.AddNodeClient(&renewed[i].inbound, &renewed[i].nc, renewed[i].flow, database.GetDB())
 		}
 		if ownHS {
 			_ = hs.Flush()

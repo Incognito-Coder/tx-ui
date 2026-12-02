@@ -582,6 +582,7 @@ telegramBotLanguage = "Telegram Bot Dili"
 
 [pages.xray]
 title = "Xray Yapılandırmaları"
+infoDesc = "Burada yapılan her değişikliğin kaydedilmesi gerekir. Değişiklikleri uygulamak için lütfen Xray'i yeniden başlatın."
 minClientVersion = "Minimum İstemci Sürümü"
 minClientVersionPlaceholder = "26.3.27 (Xray varsayılanı)"
 save = "Kaydet"

@@ -1,7 +1,7 @@
 {{ define "component/themeSwitchTemplate" }}
 <template>
-    <a-menu :inline-collapsed="collapsed" :selected-keys="[]" :theme="themeSwitcher.currentTheme" mode="inline">
-        <a-sub-menu>
+    <a-menu :inline-collapsed="collapsed" :selected-keys="[]" :theme="themeSwitcher.currentTheme" mode="inline" @open-change="scrollThemeMenuIntoView">
+        <a-sub-menu @titleClick="scrollThemeMenuIntoView">
       <span slot="title">
         <a-icon :theme="themeSwitcher.isDarkTheme ? 'filled' : 'outlined'" type="bulb"></a-icon>
         <span>{{ i18n "menu.theme" }}</span>
@@ -556,13 +556,6 @@
         document.body.classList.toggle('dark', isDarkTheme);
         document.body.classList.toggle('light', !isDarkTheme);
 
-        // Apply initial classes to both body and #app
-        const appEl = document.getElementById('app');
-        if (appEl) {
-            appEl.classList.toggle('dark', isDarkTheme);
-            appEl.classList.toggle('light', !isDarkTheme);
-        }
-
         // Immediately apply saved theme color on script load
         applyThemeColor(currentColorKey, customColor, isDarkTheme);
 
@@ -595,12 +588,10 @@
             },
             isDarkTheme,
             isUltra,
+            currentTheme: isDarkTheme ? 'dark' : 'light',
             currentColorKey,
             customColor,
             colorPresets: COLOR_PRESETS,
-            get currentTheme() {
-                return this.isDarkTheme ? 'dark' : 'light';
-            },
             setColorScheme(key) {
                 this.currentColorKey = key;
                 localStorage.setItem('panel-theme-color', key);
@@ -616,16 +607,12 @@
             },
             toggleTheme() {
                 this.isDarkTheme = !this.isDarkTheme;
+                this.currentTheme = this.isDarkTheme ? 'dark' : 'light';
                 localStorage.setItem('dark-mode', this.isDarkTheme.toString());
                 document.documentElement.classList.toggle('dark', this.isDarkTheme);
                 document.documentElement.classList.toggle('light', !this.isDarkTheme);
                 document.body.classList.toggle('dark', this.isDarkTheme);
                 document.body.classList.toggle('light', !this.isDarkTheme);
-                const appEl = document.getElementById('app');
-                if (appEl) {
-                    appEl.classList.toggle('dark', this.isDarkTheme);
-                    appEl.classList.toggle('light', !this.isDarkTheme);
-                }
                 if (this.isDarkTheme && this.isUltra) {
                     document.documentElement.setAttribute('data-theme', 'ultra-dark');
                 } else {
@@ -660,6 +647,17 @@
         data: () => ({
             themeSwitcher
         }),
+        methods: {
+            scrollThemeMenuIntoView() {
+                this.$nextTick(() => {
+                    window.setTimeout(() => {
+                        if (this.$el && typeof this.$el.scrollIntoView === 'function') {
+                            this.$el.scrollIntoView({ block: 'nearest' });
+                        }
+                    }, 260);
+                });
+            }
+        },
         mounted() {
             const msgEl = document.getElementById('message');
             if (msgEl) {
@@ -676,6 +674,17 @@
         data: () => ({
             themeSwitcher
         }),
+        methods: {
+            scrollThemeMenuIntoView() {
+                this.$nextTick(() => {
+                    window.setTimeout(() => {
+                        if (this.$el && typeof this.$el.scrollIntoView === 'function') {
+                            this.$el.scrollIntoView({ block: 'nearest' });
+                        }
+                    }, 260);
+                });
+            }
+        },
         mounted() {
             const msgEl = document.getElementById('message');
             if (msgEl) {

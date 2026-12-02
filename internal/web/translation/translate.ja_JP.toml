@@ -582,6 +582,7 @@ telegramBotLanguage = "Telegramボット言語"
 
 [pages.xray]
 title = "Xray 設定"
+infoDesc = "ここで行った変更はすべて保存する必要があります。変更を適用するには Xray を再起動してください。"
 minClientVersion = "最小クライアントバージョン"
 minClientVersionPlaceholder = "26.3.27（Xray のデフォルト）"
 save = "保存"

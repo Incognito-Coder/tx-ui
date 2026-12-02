@@ -496,7 +496,11 @@
                                         </a-col>
                                     </a-row>
                                 </a-list-item>
-                                <a-button :loading="this.changeSecret" @click="updateSecret" type="primary">{{ i18n "confirm" }}</a-button>
+                                <a-row style="margin-top: 8px;">
+                                    <a-col :lg="24" :xl="{ span: 12, offset: 12 }">
+                                        <a-button :loading="this.changeSecret" @click="updateSecret" type="primary">{{ i18n "confirm" }}</a-button>
+                                    </a-col>
+                                </a-row>
                             </a-form>
                         </a-tab-pane>
                         <a-tab-pane key="3" tab='{{ i18n "pages.settings.TGBotSettings" }}'>

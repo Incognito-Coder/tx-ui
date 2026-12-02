@@ -141,7 +141,7 @@ func htmlStatus(c *gin.Context, status int, name string, title string, data gin.
 		}
 	}
 	data["host"] = host
-	data["request_uri"] = c.Request.RequestURI
+	data["request_uri"] = c.Request.URL.Path
 	data["base_path"] = c.GetString("base_path")
 	c.HTML(status, name, getContext(data))
 }

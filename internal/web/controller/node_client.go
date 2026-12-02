@@ -484,21 +484,34 @@ func (a *NodeClientController) update(c *gin.Context) {
 		_ = json.Unmarshal(raw, &rawMap)
 		_ = json.Unmarshal(raw, &req)
 	}
-	if req.NodeClient.Email == "" {
+	if rawMap == nil {
 		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
 		_ = c.ShouldBind(&req)
 	}
 
+	firstMapVal := func(keys ...string) (interface{}, bool) {
+		for _, k := range keys {
+			if val, ok := rawMap[k]; ok {
+				return val, true
+			}
+		}
+		return nil, false
+	}
+	firstFormVal := func(keys ...string) (string, bool) {
+		for _, k := range keys {
+			if v, ok := c.GetPostForm(k); ok && v != "" {
+				return v, true
+			}
+		}
+		return "", false
+	}
+
 	mergedNC := *existing
 	if rawMap != nil {
-		if val, ok := rawMap["expiryTime"]; ok {
-			mergedNC.ExpiryTime = toInt64(val)
-		} else if val, ok := rawMap["expiry_time"]; ok {
+		if val, ok := firstMapVal("expiryTime", "expiry_time"); ok {
 			mergedNC.ExpiryTime = toInt64(val)
 		}
-		if val, ok := rawMap["totalGB"]; ok {
-			mergedNC.TotalGB = toInt64(val)
-		} else if val, ok := rawMap["total_gb"]; ok {
+		if val, ok := firstMapVal("totalGB", "total_gb"); ok {
 			mergedNC.TotalGB = toInt64(val)
 		}
 		if val, ok := rawMap["email"]; ok && val != nil {
@@ -514,19 +527,13 @@ func (a *NodeClientController) update(c *gin.Context) {
 		if val, ok := rawMap["reset"]; ok {
 			mergedNC.Reset = toInt(val)
 		}
-		if val, ok := rawMap["subId"]; ok && val != nil {
-			mergedNC.SubID = fmt.Sprintf("%v", val)
-		} else if val, ok := rawMap["sub_id"]; ok && val != nil {
+		if val, ok := firstMapVal("subId", "sub_id"); ok && val != nil {
 			mergedNC.SubID = fmt.Sprintf("%v", val)
 		}
-		if val, ok := rawMap["limitIp"]; ok {
-			mergedNC.LimitIP = toInt(val)
-		} else if val, ok := rawMap["limit_ip"]; ok {
+		if val, ok := firstMapVal("limitIp", "limit_ip"); ok {
 			mergedNC.LimitIP = toInt(val)
 		}
-		if val, ok := rawMap["tgId"]; ok {
-			mergedNC.TgID = toInt64(val)
-		} else if val, ok := rawMap["tg_id"]; ok {
+		if val, ok := firstMapVal("tgId", "tg_id"); ok {
 			mergedNC.TgID = toInt64(val)
 		}
 		if val, ok := rawMap["comment"]; ok && val != nil {
@@ -541,14 +548,10 @@ func (a *NodeClientController) update(c *gin.Context) {
 		if val, ok := rawMap["password"]; ok && val != nil {
 			mergedNC.Password = fmt.Sprintf("%v", val)
 		}
-		if val, ok := rawMap["ssPassword"]; ok && val != nil {
-			mergedNC.SSPassword = fmt.Sprintf("%v", val)
-		} else if val, ok := rawMap["ss_password"]; ok && val != nil {
+		if val, ok := firstMapVal("ssPassword", "ss_password"); ok && val != nil {
 			mergedNC.SSPassword = fmt.Sprintf("%v", val)
 		}
-		if val, ok := rawMap["masquePass"]; ok && val != nil {
-			mergedNC.MasquePass = fmt.Sprintf("%v", val)
-		} else if val, ok := rawMap["masque_pass"]; ok && val != nil {
+		if val, ok := firstMapVal("masquePass", "masque_pass"); ok && val != nil {
 			mergedNC.MasquePass = fmt.Sprintf("%v", val)
 		}
 		if val, ok := rawMap["auth"]; ok && val != nil {
@@ -557,22 +560,32 @@ func (a *NodeClientController) update(c *gin.Context) {
 		if val, ok := rawMap["security"]; ok && val != nil {
 			mergedNC.Security = fmt.Sprintf("%v", val)
 		}
+		if val, ok := rawMap["secret"]; ok && val != nil {
+			mergedNC.Secret = fmt.Sprintf("%v", val)
+		}
+		if val, ok := firstMapVal("adTag", "ad_tag"); ok && val != nil {
+			mergedNC.AdTag = fmt.Sprintf("%v", val)
+		}
+		if val, ok := firstMapVal("preSharedKey", "pre_shared_key", "psk"); ok && val != nil {
+			mergedNC.PreSharedKey = fmt.Sprintf("%v", val)
+		}
+		if val, ok := firstMapVal("publicKey", "public_key"); ok && val != nil {
+			mergedNC.PublicKey = fmt.Sprintf("%v", val)
+		}
+		if val, ok := firstMapVal("privateKey", "private_key"); ok && val != nil {
+			mergedNC.PrivateKey = fmt.Sprintf("%v", val)
+		}
+		if val, ok := firstMapVal("forwardedPorts", "forwarded_ports"); ok && val != nil {
+			mergedNC.ForwardedPorts = fmt.Sprintf("%v", val)
+		}
 	} else {
-		if c.PostForm("expiryTime") != "" {
-			if n, perr := strconv.ParseInt(c.PostForm("expiryTime"), 10, 64); perr == nil {
-				mergedNC.ExpiryTime = n
-			}
-		} else if c.PostForm("expiry_time") != "" {
-			if n, perr := strconv.ParseInt(c.PostForm("expiry_time"), 10, 64); perr == nil {
+		if v, ok := firstFormVal("expiryTime", "expiry_time"); ok {
+			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 				mergedNC.ExpiryTime = n
 			}
 		}
-		if c.PostForm("totalGB") != "" {
-			if n, perr := strconv.ParseInt(c.PostForm("totalGB"), 10, 64); perr == nil {
-				mergedNC.TotalGB = n
-			}
-		} else if c.PostForm("total_gb") != "" {
-			if n, perr := strconv.ParseInt(c.PostForm("total_gb"), 10, 64); perr == nil {
+		if v, ok := firstFormVal("totalGB", "total_gb"); ok {
+			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
 				mergedNC.TotalGB = n
 			}
 		}
@@ -589,6 +602,18 @@ func (a *NodeClientController) update(c *gin.Context) {
 		}
 		if req.NodeClient.SubID != "" {
 			mergedNC.SubID = req.NodeClient.SubID
+		} else if v, ok := firstFormVal("subId", "sub_id"); ok {
+			mergedNC.SubID = v
+		}
+		if v, ok := firstFormVal("limitIp", "limit_ip"); ok {
+			if n, perr := strconv.Atoi(v); perr == nil {
+				mergedNC.LimitIP = n
+			}
+		}
+		if v, ok := firstFormVal("tgId", "tg_id"); ok {
+			if n, perr := strconv.ParseInt(v, 10, 64); perr == nil {
+				mergedNC.TgID = n
+			}
 		}
 		if req.NodeClient.Comment != "" {
 			mergedNC.Comment = req.NodeClient.Comment
@@ -604,17 +629,53 @@ func (a *NodeClientController) update(c *gin.Context) {
 		}
 		if req.NodeClient.SSPassword != "" {
 			mergedNC.SSPassword = req.NodeClient.SSPassword
-		} else if c.PostForm("ssPassword") != "" {
-			mergedNC.SSPassword = c.PostForm("ssPassword")
-		} else if c.PostForm("ss_password") != "" {
-			mergedNC.SSPassword = c.PostForm("ss_password")
+		} else if v, ok := firstFormVal("ssPassword", "ss_password"); ok {
+			mergedNC.SSPassword = v
 		}
 		if req.NodeClient.MasquePass != "" {
 			mergedNC.MasquePass = req.NodeClient.MasquePass
-		} else if c.PostForm("masquePass") != "" {
-			mergedNC.MasquePass = c.PostForm("masquePass")
-		} else if c.PostForm("masque_pass") != "" {
-			mergedNC.MasquePass = c.PostForm("masque_pass")
+		} else if v, ok := firstFormVal("masquePass", "masque_pass"); ok {
+			mergedNC.MasquePass = v
+		}
+		if req.NodeClient.Auth != "" {
+			mergedNC.Auth = req.NodeClient.Auth
+		} else if v, ok := firstFormVal("auth"); ok {
+			mergedNC.Auth = v
+		}
+		if req.NodeClient.Security != "" {
+			mergedNC.Security = req.NodeClient.Security
+		} else if v, ok := firstFormVal("security"); ok {
+			mergedNC.Security = v
+		}
+		if req.NodeClient.Secret != "" {
+			mergedNC.Secret = req.NodeClient.Secret
+		} else if v, ok := firstFormVal("secret"); ok {
+			mergedNC.Secret = v
+		}
+		if req.NodeClient.AdTag != "" {
+			mergedNC.AdTag = req.NodeClient.AdTag
+		} else if v, ok := firstFormVal("adTag", "ad_tag"); ok {
+			mergedNC.AdTag = v
+		}
+		if req.NodeClient.PreSharedKey != "" {
+			mergedNC.PreSharedKey = req.NodeClient.PreSharedKey
+		} else if v, ok := firstFormVal("preSharedKey", "pre_shared_key", "psk"); ok {
+			mergedNC.PreSharedKey = v
+		}
+		if req.NodeClient.PublicKey != "" {
+			mergedNC.PublicKey = req.NodeClient.PublicKey
+		} else if v, ok := firstFormVal("publicKey", "public_key"); ok {
+			mergedNC.PublicKey = v
+		}
+		if req.NodeClient.PrivateKey != "" {
+			mergedNC.PrivateKey = req.NodeClient.PrivateKey
+		} else if v, ok := firstFormVal("privateKey", "private_key"); ok {
+			mergedNC.PrivateKey = v
+		}
+		if req.NodeClient.ForwardedPorts != "" {
+			mergedNC.ForwardedPorts = req.NodeClient.ForwardedPorts
+		} else if v, ok := firstFormVal("forwardedPorts", "forwarded_ports"); ok {
+			mergedNC.ForwardedPorts = v
 		}
 	}
 	mergedNC.Id = id

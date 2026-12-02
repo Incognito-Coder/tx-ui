@@ -22,10 +22,10 @@
                 <a-select-option value="ML-KEM-768, Post-Quantum">ML-KEM-768 (Post-Quantum)</a-select-option>
             </a-select>
         </a-form-item>
-        <a-form-item label="decryption">
+        <a-form-item label="Decryption">
             <a-input v-model.trim="inbound.settings.decryption"></a-input>
         </a-form-item>
-        <a-form-item label="encryption">
+        <a-form-item label='{{ i18n "encryption" }}'>
             <a-input v-model="inbound.settings.encryption"></a-input>
         </a-form-item>
         <a-form-item label=" ">

@@ -293,7 +293,7 @@
 
                 <!-- vless settings -->
                 <template v-if="outbound.protocol === Protocols.VLESS">
-                    <a-form-item label='encryption'>
+                    <a-form-item label='{{ i18n "encryption" }}'>
                         <a-input v-model.trim="outbound.settings.encryption"></a-input>
                     </a-form-item>
                 </template>

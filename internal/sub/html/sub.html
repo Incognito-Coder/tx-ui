@@ -114,35 +114,34 @@
         const humanDateElement = document.getElementById('timestamp');
         // Convert timestamp to a human-readable date
         const timestamp = parseInt("{{ .expire }}", 10) * 1000; // Parse and convert to milliseconds
-        const date = new Date(timestamp);
-        // Extract the Gregorian year, month, and day
-        const gregorianYear = date.getFullYear();
-        const gregorianMonth = date.getMonth() + 1; // Months are 0-indexed
-        const gregorianDay = date.getDate();
-        // Convert Gregorian to Jalali
-        const jalaliDate = jalaali.toJalaali(gregorianYear, gregorianMonth, gregorianDay);
-        // Format the Jalali date
-        const formattedJalaliDate = `${jalaliDate.jy}/${jalaliDate.jm}/${jalaliDate.jd}`;
-        // Display the Jalali date in the HTML
+        // Display the expiry date in Jalali format cleanly without shifting on unlimited plans.
         if ('{{ .expire }}' === '0') {
             humanDateElement.textContent = 'ابد و یک روز';
         } else {
-            humanDateElement.textContent = formattedJalaliDate;
+            const date = new Date(timestamp);
+            const jalaliDate = jalaali.toJalaali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+            humanDateElement.textContent = `${jalaliDate.jy}/${jalaliDate.jm}/${jalaliDate.jd}`;
         }
-        // Get the HTML element to display the status.
+        // Determine account status & remaining traffic accurately for active, unlimited, expired, and exhausted users.
+        const expireRaw = parseInt('{{ .expire }}', 10) || 0;
+        const totalBytes = parseInt('{{ .totalByte }}', 10) || 0;
+        const usedBytes = (parseInt('{{ .downloadByte }}', 10) || 0) + (parseInt('{{ .uploadByte }}', 10) || 0);
+        const notExpired = expireRaw <= 0 || timestamp >= Date.now();
+        const hasTraffic = totalBytes <= 0 || usedBytes < totalBytes;
         const statusElement = document.getElementById('status');
-        if (timestamp >= Date.now() && parseInt('{{ .downloadByte}}') + parseInt('{{ .uploadByte }}') <= parseInt('{{ .totalByte }}')) {
-            statusElement.textContent = 'فعال';
-        } else {
+        if (!notExpired || !hasTraffic) {
             statusElement.textContent = 'غیرفعال';
-        }
-        if ('{{ .totalByte }}' === '0') {
-            document.getElementById('total').textContent = '∞';
+        } else if (totalBytes <= 0) {
             statusElement.textContent = 'نامحدود';
+        } else {
+            statusElement.textContent = 'فعال';
+        }
+        if (totalBytes <= 0) {
+            document.getElementById('total').textContent = '∞';
             document.getElementById('remaining').textContent = '∞';
         } else {
             document.getElementById('total').textContent = '{{ .total }}';
-            document.getElementById('remaining').textContent = formatBytes(parseInt('{{ .totalByte }}') - (parseInt('{{ .downloadByte}}') + parseInt('{{ .uploadByte }}')));
+            document.getElementById('remaining').textContent = formatBytes(Math.max(0, totalBytes - usedBytes));
         }
 
         // Remaining Traffic Calculation

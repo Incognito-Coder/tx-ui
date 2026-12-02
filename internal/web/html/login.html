@@ -419,14 +419,14 @@
                                     </a-input>
                                 </a-form-item>
                                 <a-form-item>
-                                    <password-input @keydown.enter.native="login" autocomplete="password" icon="lock"
+                                    <password-input @keydown.enter.native="login" autocomplete="current-password" icon="lock"
                                         name="password"
                                         placeholder='{{ i18n "password" }}'
                                         v-model.trim="user.password">
                                     </password-input>
                                 </a-form-item>
                                 <a-form-item v-if="secretEnable">
-                                    <password-input @keydown.enter.native="login" autocomplete="secret" icon="key"
+                                    <password-input @keydown.enter.native="login" autocomplete="one-time-code" icon="key"
                                         name="secret"
                                         placeholder='{{ i18n "secretToken" }}'
                                         v-model.trim="user.loginSecret">

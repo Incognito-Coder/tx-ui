@@ -582,6 +582,7 @@ factoryResetConfirm = "تحذير: هل أنت متأكد من رغبتك في �
 
 [pages.xray]
 title = "إعدادات Xray"
+infoDesc = "كل تغيير يتم إجراؤه هنا يحتاج إلى الحفظ. يرجى إعادة تشغيل Xray لتطبيق التغييرات."
 minClientVersion = "الحد الأدنى لإصدار العميل"
 minClientVersionPlaceholder = "26.3.27 (الإعداد الافتراضي في Xray)"
 save = "احفظ"

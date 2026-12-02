@@ -110,7 +110,7 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 	for inboundIndex, inbound := range inbounds {
 		inbound.ClientStats = inbound.ClientStats[:0]
 		for _, client := range clientsByInbound[inboundIndex] {
-			if client.Enable && client.SubID == subId {
+			if client.SubID == subId {
 				if traffic, ok := clientTrafficByInboundEmail[inboundClientTrafficKey{inboundID: inbound.Id, email: client.Email}]; ok {
 					inbound.ClientStats = append(inbound.ClientStats, traffic)
 				}
@@ -135,7 +135,7 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 
 		effectiveHost := s.SubService.resolveInboundAddress(inbound, host, nodeHosts)
 		for _, client := range clients {
-			if client.Enable && client.SubID == subId {
+			if client.SubID == subId {
 				clientTraffics = append(clientTraffics, s.SubService.getClientTraffics(clientTrafficByInboundEmail, inbound.Id, client.Email))
 				newConfigs := s.getConfig(inbound, client, effectiveHost)
 				configArray = append(configArray, newConfigs...)

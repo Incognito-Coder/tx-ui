@@ -148,7 +148,7 @@ function userExpiryColor(threshold, client, isDark = false) {
     if (!client.enable) {
         return isDark ? '#2c3950' : '#bcbcbc';
     }
-    now = new Date().getTime(),
+    const now = new Date().getTime(),
         expiry = client.expiryTime;
     switch (true) {
         case expiry === null:

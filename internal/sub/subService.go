@@ -23,6 +23,7 @@ import (
 	"x-ui/xray"
 
 	"github.com/goccy/go-json"
+	"gorm.io/gorm"
 )
 
 type SubService struct {
@@ -111,7 +112,7 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 	for inboundIndex, inbound := range inbounds {
 		inbound.ClientStats = inbound.ClientStats[:0]
 		for _, client := range clientsByInbound[inboundIndex] {
-			if client.Enable && client.SubID == subId {
+			if client.SubID == subId {
 				if traffic, ok := clientTrafficByInboundEmail[inboundClientTrafficKey{inboundID: inbound.Id, email: client.Email}]; ok {
 					inbound.ClientStats = append(inbound.ClientStats, traffic)
 				}
@@ -138,7 +139,7 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 		localSvc.address = localSvc.resolveInboundAddress(inbound, host, nodeHosts)
 
 		for _, client := range clients {
-			if client.Enable && client.SubID == subId {
+			if client.SubID == subId {
 				link := localSvc.getLink(inbound, client.Email, client)
 				if link != "" {
 					result = append(result, link)
@@ -234,69 +235,98 @@ func (s *SubService) prepareSubscriptionTraffic(subId string, clientTraffics []x
 	return traffic
 }
 
-func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) {
+var subSupportedProtocols = []string{"vmess", "vless", "trojan", "shadowsocks", "hysteria", "wireguard", "masque", "mtproto", "amneziawg"}
+
+func extractSubInboundClients(settingsJSON string) []model.Client {
+	if strings.TrimSpace(settingsJSON) == "" {
+		return nil
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(settingsJSON), &settings); err != nil {
+		return nil
+	}
+	var out []model.Client
+	for _, key := range []string{"clients", "users", "peers"} {
+		raw, ok := settings[key]
+		if !ok || len(raw) == 0 || string(raw) == "null" {
+			continue
+		}
+		var list []model.Client
+		if err := json.Unmarshal(raw, &list); err == nil && len(list) > 0 {
+			out = append(out, list...)
+		}
+	}
+	return out
+}
+
+func (s *SubService) findInbounds(matchSub bool, value string, onlyEnabled bool) ([]*model.Inbound, error) {
 	db := database.GetDB()
-	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Where(`id in (
-		SELECT DISTINCT inbounds.id
-		FROM inbounds,
-			JSON_EACH(COALESCE(JSON_EXTRACT(inbounds.settings, '$.clients'), JSON_EXTRACT(inbounds.settings, '$.users'), JSON_EXTRACT(inbounds.settings, '$.peers'))) AS client
-		WHERE
-			protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
-			AND JSON_EXTRACT(client.value, '$.subId') = ? AND enable = ?
-		UNION
-		SELECT DISTINCT node_client_links.inbound_id
-		FROM node_client_links
-			JOIN node_clients ON node_clients.id = node_client_links.node_client_id
-			JOIN inbounds ON inbounds.id = node_client_links.inbound_id
-		WHERE node_clients.sub_id = ?
-			AND inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
-			AND inbounds.enable = ?
-	)`, subId, true, subId, true).Find(&inbounds).Error
-	if err != nil {
+	if db == nil {
+		return nil, fmt.Errorf("database is not initialized")
+	}
+
+	query := db.Model(&model.Inbound{}).Where("protocol IN ?", subSupportedProtocols)
+	if onlyEnabled {
+		query = query.Where("enable = ?", true)
+	}
+	var candidates []*model.Inbound
+	if err := query.Find(&candidates).Error; err != nil {
 		return nil, err
 	}
-	return inbounds, nil
+
+	linkedIDs := make(map[int]struct{})
+	linkQuery := db.Model(&model.NodeClientLink{}).
+		Select("DISTINCT node_client_links.inbound_id").
+		Joins("JOIN node_clients ON node_clients.id = node_client_links.node_client_id")
+	if matchSub {
+		linkQuery = linkQuery.Where("node_clients.sub_id = ?", value)
+	} else {
+		linkQuery = linkQuery.Where("LOWER(node_clients.email) = LOWER(?)", value)
+	}
+	var ids []int
+	if err := linkQuery.Pluck("node_client_links.inbound_id", &ids).Error; err == nil {
+		for _, id := range ids {
+			linkedIDs[id] = struct{}{}
+		}
+	}
+
+	var matched []*model.Inbound
+	for _, inbound := range candidates {
+		if inbound == nil {
+			continue
+		}
+		if _, ok := linkedIDs[inbound.Id]; ok {
+			matched = append(matched, inbound)
+			continue
+		}
+		for _, c := range extractSubInboundClients(inbound.Settings) {
+			if matchSub {
+				if c.SubID == value {
+					matched = append(matched, inbound)
+					break
+				}
+			} else if strings.EqualFold(c.Email, value) {
+				matched = append(matched, inbound)
+				break
+			}
+		}
+	}
+	return matched, nil
+}
+
+func (s *SubService) getInboundsBySubId(subId string) ([]*model.Inbound, error) {
+	return s.findInbounds(true, subId, true)
 }
 
 func (s *SubService) getInboundsByEmail(email string) ([]*model.Inbound, error) {
-	db := database.GetDB()
-	var inbounds []*model.Inbound
-	err := db.Model(model.Inbound{}).Where(`id in (
-		SELECT DISTINCT inbounds.id
-		FROM inbounds,
-			JSON_EACH(COALESCE(JSON_EXTRACT(inbounds.settings, '$.clients'), JSON_EXTRACT(inbounds.settings, '$.users'), JSON_EXTRACT(inbounds.settings, '$.peers'))) AS client
-		WHERE
-			protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
-			AND LOWER(JSON_EXTRACT(client.value, '$.email')) = LOWER(?) AND enable = ?
-		UNION
-		SELECT DISTINCT node_client_links.inbound_id
-		FROM node_client_links
-			JOIN node_clients ON node_clients.id = node_client_links.node_client_id
-			JOIN inbounds ON inbounds.id = node_client_links.inbound_id
-		WHERE LOWER(node_clients.email) = LOWER(?)
-			AND inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
-			AND inbounds.enable = ?
-	)`, email, true, email, true).Find(&inbounds).Error
+	inbounds, err := s.findInbounds(false, email, true)
 	if err != nil {
 		return nil, err
 	}
 	if len(inbounds) == 0 {
-		_ = db.Model(model.Inbound{}).Where(`id in (
-			SELECT DISTINCT inbounds.id
-			FROM inbounds,
-				JSON_EACH(COALESCE(JSON_EXTRACT(inbounds.settings, '$.clients'), JSON_EXTRACT(inbounds.settings, '$.users'), JSON_EXTRACT(inbounds.settings, '$.peers'))) AS client
-			WHERE
-				protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
-				AND LOWER(JSON_EXTRACT(client.value, '$.email')) = LOWER(?)
-			UNION
-			SELECT DISTINCT node_client_links.inbound_id
-			FROM node_client_links
-				JOIN node_clients ON node_clients.id = node_client_links.node_client_id
-				JOIN inbounds ON inbounds.id = node_client_links.inbound_id
-			WHERE LOWER(node_clients.email) = LOWER(?)
-				AND inbounds.protocol in ('vmess','vless','trojan','shadowsocks','hysteria','wireguard','masque','mtproto','amneziawg')
-		)`, email, email).Find(&inbounds).Error
+		if allMatched, fallbackErr := s.findInbounds(false, email, false); fallbackErr == nil {
+			inbounds = allMatched
+		}
 	}
 	s.loadClientTrafficForEmail(inbounds, email)
 	return inbounds, nil
@@ -502,7 +532,7 @@ func (s *SubService) loadSubscriptionClientTraffics(inbounds []*model.Inbound, c
 			break
 		}
 		for _, client := range clientsByInbound[i] {
-			if !client.Enable || client.SubID != subId {
+			if client.SubID != subId {
 				continue
 			}
 			if seenByInbound[inbound.Id] == nil {
@@ -548,24 +578,76 @@ func (s *SubService) getClientTraffics(trafficByClient map[inboundClientTrafficK
 	return trafficByClient[inboundClientTrafficKey{inboundID: inboundID, email: email}]
 }
 
+func fallbackDestMatches(raw interface{}, dest string) bool {
+	if raw == nil {
+		return false
+	}
+	switch v := raw.(type) {
+	case string:
+		return v == dest
+	case float64:
+		if v == float64(int64(v)) {
+			return strconv.FormatInt(int64(v), 10) == dest
+		}
+		return strconv.FormatFloat(v, 'f', -1, 64) == dest
+	default:
+		return fmt.Sprint(raw) == dest
+	}
+}
+
 func (s *SubService) getFallbackMaster(dest string, streamSettings string) (string, int, string, error) {
 	db := database.GetDB()
-	var inbound *model.Inbound
-	err := db.Model(model.Inbound{}).
-		Where("JSON_TYPE(settings, '$.fallbacks') = 'array'").
-		Where("EXISTS (SELECT * FROM json_each(settings, '$.fallbacks') WHERE json_extract(value, '$.dest') = ?)", dest).
-		Find(&inbound).Error
-	if err != nil {
+	if db == nil {
+		return "", 0, "", fmt.Errorf("database is not initialized")
+	}
+	var inbounds []*model.Inbound
+	if err := db.Model(&model.Inbound{}).Find(&inbounds).Error; err != nil {
 		return "", 0, "", err
 	}
 
+	var inbound *model.Inbound
+	for _, candidate := range inbounds {
+		if candidate == nil || strings.TrimSpace(candidate.Settings) == "" {
+			continue
+		}
+		var settingsMap map[string]interface{}
+		if err := json.Unmarshal([]byte(candidate.Settings), &settingsMap); err != nil {
+			continue
+		}
+		fallbacks, ok := settingsMap["fallbacks"].([]interface{})
+		if !ok {
+			continue
+		}
+		for _, fb := range fallbacks {
+			fbMap, ok := fb.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if fallbackDestMatches(fbMap["dest"], dest) {
+				inbound = candidate
+				break
+			}
+		}
+		if inbound != nil {
+			break
+		}
+	}
+	if inbound == nil {
+		return "", 0, "", gorm.ErrRecordNotFound
+	}
+
 	var stream map[string]interface{}
-	json.Unmarshal([]byte(streamSettings), &stream)
+	_ = json.Unmarshal([]byte(streamSettings), &stream)
+	if stream == nil {
+		stream = map[string]interface{}{}
+	}
 	var masterStream map[string]interface{}
-	json.Unmarshal([]byte(inbound.StreamSettings), &masterStream)
-	stream["security"] = masterStream["security"]
-	stream["tlsSettings"] = masterStream["tlsSettings"]
-	stream["externalProxy"] = masterStream["externalProxy"]
+	_ = json.Unmarshal([]byte(inbound.StreamSettings), &masterStream)
+	if masterStream != nil {
+		stream["security"] = masterStream["security"]
+		stream["tlsSettings"] = masterStream["tlsSettings"]
+		stream["externalProxy"] = masterStream["externalProxy"]
+	}
 	modifiedStream, _ := json.MarshalIndent(stream, "", "  ")
 
 	return inbound.Listen, inbound.Port, string(modifiedStream), nil

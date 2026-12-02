@@ -582,6 +582,7 @@ telegramBotLanguage = "Bahasa Bot Telegram"
 
 [pages.xray]
 title = "Konfigurasi Xray"
+infoDesc = "Setiap perubahan yang dibuat di sini perlu disimpan. Harap restart Xray untuk menerapkan perubahan."
 minClientVersion = "Versi Klien Minimum"
 minClientVersionPlaceholder = "26.3.27 (bawaan Xray)"
 save = "Simpan"

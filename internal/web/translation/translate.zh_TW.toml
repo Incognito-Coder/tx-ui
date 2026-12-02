@@ -582,6 +582,7 @@ telegramBotLanguage = "Telegram 機器人語言"
 
 [pages.xray]
 title = "Xray 配置"
+infoDesc = "此處所做的每項變更都需要儲存。請重新啟動 Xray 以套用變更。"
 minClientVersion = "最低用戶端版本"
 minClientVersionPlaceholder = "26.3.27（Xray 預設值）"
 save = "儲存"

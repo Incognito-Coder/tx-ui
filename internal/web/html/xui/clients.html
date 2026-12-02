@@ -477,7 +477,7 @@
         }
 
         .clients-table .ant-table-thead > tr > th:nth-child(3) {
-            padding-left: 16px !important;
+            padding-left: 8px !important;
         }
 
         .clients-table .ant-table-tbody > tr > td {
@@ -485,13 +485,13 @@
         }
 
         .clients-table .ant-table-tbody > tr > td:nth-child(3) {
-            padding-left: 16px !important;
+            padding-left: 8px !important;
         }
 
         /* Usage bar: compact on mobile, hide the right total-GB label */
         .usage-bar-box {
             min-width: 0 !important;
-            max-width: 120px !important;
+            max-width: 102px !important;
             padding: 2px 2px !important;
             gap: 3px !important;
         }
@@ -1155,7 +1155,7 @@
                                 class="clients-table"
                                 :pagination="pagination(filteredClients)" :row-key="c => c.id"
                                 :row-selection="{ selectedRowKeys: selectedRowKeys, onChange: onSelectChange, columnWidth: isMobile ? 34 : 28 }"
-                                :scroll="{ x: isMobile ? 380 : 850 }">
+                                :scroll="isMobile ? {} : { x: 850 }">
                                 <!-- Action column -->
                                 <template slot="action" slot-scope="text, c">
                                     <div style="display: flex; align-items: center; justify-content: center;">
@@ -2339,9 +2339,9 @@
         ];
 
         const mobileColumns = [
-            { title: '{{ i18n "pages.inbounds.operate" }}', align: 'center', width: 60, scopedSlots: { customRender: 'action' } },
+            { title: '{{ i18n "pages.inbounds.operate" }}', align: 'center', width: 54, scopedSlots: { customRender: 'action' } },
             { title: '{{ i18n "pages.inbounds.client" }}', align: 'left', scopedSlots: { customRender: 'client' } },
-            { title: '{{ i18n "pages.inbounds.traffic" }}', align: 'center', width: 130, scopedSlots: { customRender: 'traffic' } },
+            { title: '{{ i18n "pages.inbounds.traffic" }}', align: 'center', width: 108, scopedSlots: { customRender: 'traffic' } },
         ];
 
         const app = new Vue({

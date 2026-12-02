@@ -69,8 +69,9 @@ type HotSyncOp struct {
 
 // HotSyncRequest batches one or more incremental HandlerService operations.
 type HotSyncRequest struct {
-	Ops           []HotSyncOp `json:"ops"`
-	NewConfigHash string      `json:"newConfigHash,omitempty"`
+	Ops           []HotSyncOp     `json:"ops"`
+	NewConfig     json.RawMessage `json:"newConfig,omitempty"`
+	NewConfigHash string          `json:"newConfigHash,omitempty"`
 }
 
 // HotSyncResponse reports whether incremental sync succeeded or a full restart is needed.

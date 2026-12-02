@@ -5,6 +5,23 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 🐛 Bug Fixes & Improvements
+- **UI, Theme & Responsive Layout Fixes**:
+  - **Light Mode & Theme Submenu Polish (`themeSwitch.html`, `panel.css`)**: Removed pre-mount `.dark` class mutations on `#app` (preventing Vue 2 `staticClass` lock-in) and exposed reactive `currentTheme` so switching between Dark, Ultra-Dark, and Light modes updates cleanly; compacted theme swatch spacing with auto scroll-into-view and scoped `.panel-menu-logout` rules away from `:last-child` so `Theme Color` no longer displays a logout divider or red hover tint.
+  - **Sidebar Rendering & Dark Empty-State SVGs (`common_sider.html`, `panel.css`, `controller/util.go`)**: Removed `breakpoint="md"` from `#sider` and disabled `.anticon + span` width/opacity transition lag so sidebar labels remain unclipped at full width during `fullPage` captures and desktop collapses cleanly; styled Ant Design Vue 1.7 `<svg>` empty-state placeholders for Dark Mode; and used `c.Request.URL.Path` for `request_uri` so routes with query parameters (e.g., `/panel/clients?inboundId=1`) keep the sidebar selection active.
+  - **Page & Modal Audits (`clients.html`, `xray.html`, `settings.html`, `docs.html`, `login.html`, `inbound_info_modal.html`, `vless.html`, `outbound.html`, `common.js`, `translate.*.toml`)**: Fixed mobile `Clients` table column widths/scrolling at `390px`, added localized `pages.xray.infoDesc` across all 13 languages and widened `Routing Rules` column widths, removed stray `<td>` and empty badges in `inbound_info_modal.html`, capitalized/localized VLESS `Decryption`/`Encryption` and API Docs Light/Dark button labels, aligned the Secret Token `Confirm` button in `settings.html`, fixed login `autocomplete` attributes (`current-password`, `one-time-code`), and declared `const now` in `common.js`.
+- **Subscriptions & Database Portability (SQLite & PostgreSQL)**:
+  - **Ended/Disabled Subscriptions (`internal/sub/`)**: Kept disabled, expired, and quota-depleted local and node clients in `SubService.GetSubs` and `SubJsonService.GetJson` responses while fixing unlimited/expired/exhausted display status in `sub.html`, and replaced SQLite-only `JSON_EACH`/`JSON_EXTRACT`/`JSON_TYPE` SQL in `getInboundsBySubId`, `getInboundsByEmail`, and `getFallbackMaster` with DB-agnostic GORM + Go JSON queries and nil safety checks.
+  - **DB-Agnostic Services & Safe Cleanup (`inbound.go`, `node.go`, `setting.go`)**: Replaced SQLite-specific `JSON_EACH`, `JSON_EXTRACT`, `INSTR`, and unconditional `VACUUM "main"` calls in `InboundService` using shared JSON extraction helpers; removed the global unlinked `node_clients` wipe from `DelInbound`; added `mtproto` `users` handling in `DelInboundClient`; fixed `NodeService.DeleteNode` force cleanup for `InboundClientIps` by orphan email; and treated missing IP-limit log files as disabled in `GetIpLimitEnable`.
+- **Backend Reliability, Concurrency & Node Sync**:
+  - **Client Updates, Renewal & Auto-Delete (`service/node_client.go`, `controller/node_client.go`, `auto_delete_depleted_clients_job.go`)**: Passed `database.GetDB()` instead of the committed transaction in `AutoRenewNodeClients`, unified JSON and form field binding (`secret`, `adTag`, `preSharedKey`/`psk`, `publicKey`, `privateKey`, `forwardedPorts`, `limitIp`, `tgId`, `auth`, `security`) in `NodeClientController.update`, and scoped `AutoDeleteDepletedClientsJob` client lookups to `traffic.InboundId` across all supported protocols.
+  - **Localization, Node Agent & Input Guards (`locale.go`, `internal/node/`, `node_manager.go`, `server.go`, `warp.go`)**: Added `sync.RWMutex`, request-scoped localizers, nil checks, and parameter separator guards in `locale`; persisted `NewConfig` payloads in `Agent.handleHotSync` and added a 2-second mutex cache on `collectHostTelemetry`; guarded `GetXrayLogs` negative counts/line bounds and Xray key-pair parsing in `ServerService`; and added 30s HTTP client timeouts and safe JSON assertions in `WarpService`.
+
+### 🧪 Tests
+- Added regression suites in `internal/sub/sub_test.go`, `internal/web/service/regression_test.go`, `internal/web/controller/node_client_update_test.go`, and `internal/web/locale/locale_concurrency_test.go`.
+
 ## [v1.0.0] - 2026-12-01
 
 ### 🚀 Features & Enhancements

@@ -60,7 +60,7 @@
 {{ define "commonSider" }}
 <a-layout-sider :collapsed="siderDrawer.collapsed" :theme="themeSwitcher.currentTheme"
     @collapse="(collapsed, type) => siderDrawer.setCollapsed(collapsed, type)"
-                breakpoint="md" collapsible id="sider">
+                collapsible id="sider">
     <div @click="siderDrawer.navigate('{{ .base_path }}panel/')"
          @keydown.enter="siderDrawer.navigate('{{ .base_path }}panel/')"
          class="panel-brand" role="link" tabindex="0">

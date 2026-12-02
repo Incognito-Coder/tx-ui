@@ -582,6 +582,7 @@ telegramBotLanguage = "Ngôn ngữ bot Telegram"
 
 [pages.xray]
 title = "Cài đặt Xray"
+infoDesc = "Mọi thay đổi được thực hiện tại đây đều cần được lưu lại. Vui lòng khởi động lại Xray để áp dụng các thay đổi."
 minClientVersion = "Phiên bản máy khách tối thiểu"
 minClientVersionPlaceholder = "26.3.27 (mặc định của Xray)"
 save = "Lưu cài đặt"

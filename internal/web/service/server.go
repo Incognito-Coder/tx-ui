@@ -1401,7 +1401,7 @@ func (s *ServerService) GetXrayLogs(
 
 		for i, part := range parts {
 
-			if i == 0 {
+			if i == 0 && len(parts) >= 2 {
 				dateTime, err := time.Parse("2006/01/02 15:04:05.999999", parts[0]+" "+parts[1])
 				if err != nil {
 					continue
@@ -1409,15 +1409,15 @@ func (s *ServerService) GetXrayLogs(
 				entry.DateTime = dateTime
 			}
 
-			if part == "from" {
+			if part == "from" && i+1 < len(parts) {
 				entry.FromAddress = parts[i+1]
-			} else if part == "accepted" {
+			} else if part == "accepted" && i+1 < len(parts) {
 				entry.ToAddress = parts[i+1]
 			} else if strings.HasPrefix(part, "[") {
 				entry.Inbound = part[1:]
 			} else if strings.HasSuffix(part, "]") {
 				entry.Outbound = part[:len(part)-1]
-			} else if part == "email:" {
+			} else if part == "email:" && i+1 < len(parts) {
 				entry.Email = parts[i+1]
 			}
 		}
@@ -1442,7 +1442,9 @@ func (s *ServerService) GetXrayLogs(
 		entries = append(entries, entry)
 	}
 
-	if len(entries) > countInt {
+	if countInt <= 0 {
+		entries = nil
+	} else if len(entries) > countInt {
 		entries = entries[len(entries)-countInt:]
 	}
 
@@ -1667,55 +1669,42 @@ func (s *ServerService) ImportDB(file multipart.File) error {
 	return nil
 }
 
-func (s *ServerService) GetNewX25519Cert() (interface{}, error) {
-	// Run the command
-	cmd := exec.Command(xray.GetBinaryPath(), "x25519")
+func parseKeyPairOutput(output string) (string, string, error) {
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	if len(lines) < 2 {
+		return "", "", fmt.Errorf("unexpected xray key output format: %q", strings.TrimSpace(output))
+	}
+	firstParts := strings.SplitN(lines[0], ":", 2)
+	secondParts := strings.SplitN(lines[1], ":", 2)
+	if len(firstParts) != 2 || len(secondParts) != 2 {
+		return "", "", fmt.Errorf("unexpected xray key line format: %q", strings.TrimSpace(output))
+	}
+	return strings.TrimSpace(firstParts[1]), strings.TrimSpace(secondParts[1]), nil
+}
+
+func runXrayKeyPairCmd(subcommand string, firstKey string, secondKey string) (map[string]any, error) {
+	cmd := exec.Command(xray.GetBinaryPath(), subcommand)
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	err := cmd.Run()
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	firstVal, secondVal, err := parseKeyPairOutput(out.String())
 	if err != nil {
 		return nil, err
 	}
+	return map[string]any{
+		firstKey:  firstVal,
+		secondKey: secondVal,
+	}, nil
+}
 
-	lines := strings.Split(out.String(), "\n")
-
-	privateKeyLine := strings.Split(lines[0], ":")
-	publicKeyLine := strings.Split(lines[1], ":")
-
-	privateKey := strings.TrimSpace(privateKeyLine[1])
-	publicKey := strings.TrimSpace(publicKeyLine[1])
-
-	keyPair := map[string]interface{}{
-		"privateKey": privateKey,
-		"publicKey":  publicKey,
-	}
-
-	return keyPair, nil
+func (s *ServerService) GetNewX25519Cert() (interface{}, error) {
+	return runXrayKeyPairCmd("x25519", "privateKey", "publicKey")
 }
 
 func (s *ServerService) GetNewmldsa65() (any, error) {
-	cmd := exec.Command(xray.GetBinaryPath(), "mldsa65")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
-	if err != nil {
-		return nil, err
-	}
-
-	lines := strings.Split(out.String(), "\n")
-
-	SeedLine := strings.Split(lines[0], ":")
-	VerifyLine := strings.Split(lines[1], ":")
-
-	seed := strings.TrimSpace(SeedLine[1])
-	verify := strings.TrimSpace(VerifyLine[1])
-
-	keyPair := map[string]any{
-		"seed":   seed,
-		"verify": verify,
-	}
-
-	return keyPair, nil
+	return runXrayKeyPairCmd("mldsa65", "seed", "verify")
 }
 func (s *ServerService) GetNewCert() (any, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -1853,29 +1842,7 @@ func (s *ServerService) GetNewUUID() (map[string]string, error) {
 }
 
 func (s *ServerService) GetNewmlkem768() (any, error) {
-	// Run the command
-	cmd := exec.Command(xray.GetBinaryPath(), "mlkem768")
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
-	if err != nil {
-		return nil, err
-	}
-
-	lines := strings.Split(out.String(), "\n")
-
-	SeedLine := strings.Split(lines[0], ":")
-	ClientLine := strings.Split(lines[1], ":")
-
-	seed := strings.TrimSpace(SeedLine[1])
-	client := strings.TrimSpace(ClientLine[1])
-
-	keyPair := map[string]any{
-		"seed":   seed,
-		"client": client,
-	}
-
-	return keyPair, nil
+	return runXrayKeyPairCmd("mlkem768", "seed", "client")
 }
 
 type MetricsSummary struct {

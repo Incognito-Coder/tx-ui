@@ -147,19 +147,63 @@ func (s *InboundService) ensureUniqueInboundTag(db *gorm.DB, inbound *model.Inbo
 	}
 }
 
+func extractInboundSettingMaps(settingsJSON string) []map[string]interface{} {
+	if strings.TrimSpace(settingsJSON) == "" {
+		return nil
+	}
+	var settings map[string]interface{}
+	if err := json.Unmarshal([]byte(settingsJSON), &settings); err != nil || settings == nil {
+		return nil
+	}
+	var result []map[string]interface{}
+	for _, key := range []string{"clients", "peers", "users"} {
+		items, ok := settings[key].([]interface{})
+		if !ok {
+			continue
+		}
+		for _, raw := range items {
+			if m, ok := raw.(map[string]interface{}); ok {
+				result = append(result, m)
+			}
+		}
+	}
+	return result
+}
+
+func extractInboundEmails(settingsJSON string) []string {
+	var emails []string
+	for _, m := range extractInboundSettingMaps(settingsJSON) {
+		if email, ok := m["email"].(string); ok && email != "" {
+			emails = append(emails, email)
+		}
+	}
+	return emails
+}
+
 func (s *InboundService) GetClientReverseTags() (string, error) {
 	db := database.GetDB()
-	var rawTags []string
-	err := db.Raw(`
-		SELECT DISTINCT JSON_EXTRACT(client.value, '$.reverse.tag')
-		FROM inbounds,
-			JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.clients')) AS client
-		WHERE inbounds.protocol = 'vless'
-		  AND JSON_EXTRACT(client.value, '$.reverse.tag') IS NOT NULL
-		  AND JSON_EXTRACT(client.value, '$.reverse.tag') != ''
-	`).Scan(&rawTags).Error
+	var inbounds []model.Inbound
+	err := db.Model(&model.Inbound{}).Select("settings").Where("protocol = ?", "vless").Find(&inbounds).Error
 	if err != nil && err != gorm.ErrRecordNotFound {
 		return "[]", err
+	}
+	seen := make(map[string]struct{})
+	rawTags := make([]string, 0)
+	for _, ib := range inbounds {
+		for _, c := range extractInboundSettingMaps(ib.Settings) {
+			rev, ok := c["reverse"].(map[string]interface{})
+			if !ok {
+				continue
+			}
+			tag, ok := rev["tag"].(string)
+			if !ok || tag == "" {
+				continue
+			}
+			if _, exists := seen[tag]; !exists {
+				seen[tag] = struct{}{}
+				rawTags = append(rawTags, tag)
+			}
+		}
 	}
 	result, _ := json.Marshal(rawTags)
 	return string(result), nil
@@ -217,21 +261,19 @@ func trafficDisabledEmails(db *gorm.DB, emails []string) (map[string]struct{}, e
 
 func (s *InboundService) getAllEmails() ([]string, error) {
 	db := database.GetDB()
-	var emails []string
-	err := db.Raw(`
-		SELECT JSON_EXTRACT(client.value, '$.email')
-		FROM inbounds,
-			JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.clients')) AS client
-		WHERE inbounds.settings IS NOT NULL AND JSON_TYPE(inbounds.settings, '$.clients') = 'array'
-		UNION
-		SELECT JSON_EXTRACT(peer.value, '$.email')
-		FROM inbounds,
-			JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.peers')) AS peer
-		WHERE inbounds.settings IS NOT NULL AND JSON_TYPE(inbounds.settings, '$.peers') = 'array'
-		  AND JSON_EXTRACT(peer.value, '$.email') IS NOT NULL
-		`).Scan(&emails).Error
-	if err != nil {
+	var inbounds []model.Inbound
+	if err := db.Model(&model.Inbound{}).Select("settings").Find(&inbounds).Error; err != nil {
 		return nil, err
+	}
+	seen := make(map[string]struct{})
+	var emails []string
+	for _, ib := range inbounds {
+		for _, email := range extractInboundEmails(ib.Settings) {
+			if _, exists := seen[email]; !exists {
+				seen[email] = struct{}{}
+				emails = append(emails, email)
+			}
+		}
 	}
 	return emails, nil
 }
@@ -595,9 +637,6 @@ func (s *InboundService) DelInbound(id int) (bool, error) {
 
 	// Remove all remaining NodeClientLink rows associated with this inbound
 	db.Where("inbound_id = ?", id).Delete(&model.NodeClientLink{})
-
-	// Clean up any orphaned NodeClients that have zero remaining links
-	db.Exec("DELETE FROM node_clients WHERE id NOT IN (SELECT DISTINCT node_client_id FROM node_client_links)")
 
 	return needRestart, db.Delete(model.Inbound{}, id).Error
 }
@@ -1148,24 +1187,18 @@ func (s *InboundService) isEmailInOtherInbounds(db *gorm.DB, email string, exclu
 	if email == "" {
 		return false, nil
 	}
-	var count int64
-	err := db.Raw(`
-		SELECT COUNT(1) FROM (
-			SELECT 1 FROM inbounds,
-				JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.clients')) AS client
-			WHERE inbounds.id != ? AND inbounds.settings IS NOT NULL
-			  AND LOWER(JSON_EXTRACT(client.value, '$.email')) = LOWER(?)
-			UNION ALL
-			SELECT 1 FROM inbounds,
-				JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.peers')) AS peer
-			WHERE inbounds.id != ? AND inbounds.settings IS NOT NULL
-			  AND LOWER(JSON_EXTRACT(peer.value, '$.email')) = LOWER(?)
-		)
-	`, excludeInboundId, email, excludeInboundId, email).Scan(&count).Error
-	if err != nil {
+	var inbounds []model.Inbound
+	if err := db.Model(&model.Inbound{}).Select("id, settings").Where("id != ?", excludeInboundId).Find(&inbounds).Error; err != nil {
 		return false, err
 	}
-	return count > 0, nil
+	for _, ib := range inbounds {
+		for _, candidate := range extractInboundEmails(ib.Settings) {
+			if strings.EqualFold(candidate, email) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 func (s *InboundService) preserveClientTrafficsOnInboundDelete(db *gorm.DB, inboundId int, deletedTraffics []xray.ClientTraffic, clients []model.Client) {
@@ -1678,16 +1711,24 @@ func (s *InboundService) DelInboundClient(inboundId int, clientId string) (bool,
 	case "hysteria":
 		client_key = "auth"
 	}
+	clientSliceKey := "clients"
 	var interfaceClients []interface{}
 	if raw, ok := settings["clients"].([]interface{}); ok {
 		interfaceClients = raw
 	} else if rawPeers, ok := settings["peers"].([]interface{}); ok {
 		interfaceClients = rawPeers
+		clientSliceKey = "peers"
+	} else if rawUsers, ok := settings["users"].([]interface{}); ok {
+		interfaceClients = rawUsers
+		clientSliceKey = "users"
 	}
 	var newClients []interface{}
 	needApiDel := false
 	for _, client := range interfaceClients {
-		c := client.(map[string]interface{})
+		c, ok := client.(map[string]interface{})
+		if !ok {
+			continue
+		}
 		c_id := ""
 		if v, ok := c[client_key].(string); ok {
 			c_id = v
@@ -1711,7 +1752,7 @@ func (s *InboundService) DelInboundClient(inboundId int, clientId string) (bool,
 		return false, common.NewError("no client remained in Inbound")
 	}
 
-	settings["clients"] = newClients
+	settings[clientSliceKey] = newClients
 	if oldInbound.Protocol == "wireguard" {
 		settings["peers"] = newClients
 	}
@@ -3395,14 +3436,44 @@ func (s *InboundService) GetInboundTags() (string, error) {
 
 func (s *InboundService) MigrationRemoveOrphanedTraffics() {
 	db := database.GetDB()
-	db.Exec(`
-		DELETE FROM client_traffics
-		WHERE email NOT IN (
-			SELECT JSON_EXTRACT(client.value, '$.email')
-			FROM inbounds,
-				JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.clients')) AS client
-		)
-	`)
+	emails, err := s.getAllEmails()
+	if err != nil {
+		return
+	}
+	active := make(map[string]struct{}, len(emails))
+	for _, email := range emails {
+		active[email] = struct{}{}
+	}
+	var nodeClientIDs []int
+	_ = db.Model(&model.NodeClient{}).Pluck("id", &nodeClientIDs).Error
+	activeNodeClients := make(map[int]struct{}, len(nodeClientIDs))
+	for _, id := range nodeClientIDs {
+		activeNodeClients[id] = struct{}{}
+	}
+
+	var traffics []xray.ClientTraffic
+	if err := db.Select("id, email, node_client_id").Find(&traffics).Error; err != nil {
+		return
+	}
+	var orphanIDs []int
+	for _, t := range traffics {
+		if _, ok := active[t.Email]; ok {
+			continue
+		}
+		if t.NodeClientId != nil && *t.NodeClientId > 0 {
+			if _, ok := activeNodeClients[*t.NodeClientId]; ok {
+				continue
+			}
+		}
+		orphanIDs = append(orphanIDs, t.Id)
+	}
+	for i := 0; i < len(orphanIDs); i += 500 {
+		end := i + 500
+		if end > len(orphanIDs) {
+			end = len(orphanIDs)
+		}
+		db.Where("id IN ?", orphanIDs[i:end]).Delete(&xray.ClientTraffic{})
+	}
 }
 
 func (s *InboundService) AddClientStat(tx *gorm.DB, inboundId int, client *model.Client) error {
@@ -4477,21 +4548,35 @@ func (s *InboundService) UpdateClientTrafficByEmail(email string, upload int64, 
 
 func (s *InboundService) GetClientTrafficByID(id string) ([]xray.ClientTraffic, error) {
 	db := database.GetDB()
+	var inbounds []model.Inbound
+	if err := db.Model(&model.Inbound{}).Select("settings").Find(&inbounds).Error; err != nil {
+		logger.Debug(err)
+		return nil, err
+	}
+	var emails []string
+	seen := make(map[string]struct{})
+	for _, ib := range inbounds {
+		for _, c := range extractInboundSettingMaps(ib.Settings) {
+			cid, _ := c["id"].(string)
+			email, _ := c["email"].(string)
+			if cid == id && email != "" {
+				if _, exists := seen[email]; !exists {
+					seen[email] = struct{}{}
+					emails = append(emails, email)
+				}
+			}
+		}
+	}
+	if len(emails) == 0 {
+		return []xray.ClientTraffic{}, nil
+	}
 	var traffics []xray.ClientTraffic
-
-	err := db.Model(xray.ClientTraffic{}).Where(`email IN(
-		SELECT JSON_EXTRACT(client.value, '$.email') as email
-		FROM inbounds,
-	  	JSON_EACH(JSON_EXTRACT(inbounds.settings, '$.clients')) AS client
-		WHERE
-	  	JSON_EXTRACT(client.value, '$.id') in (?)
-		)`, id).Find(&traffics).Error
-
+	err := db.Model(xray.ClientTraffic{}).Where("email IN ?", emails).Find(&traffics).Error
 	if err != nil {
 		logger.Debug(err)
 		return nil, err
 	}
-	return traffics, err
+	return traffics, nil
 }
 
 func (s *InboundService) SearchClientTraffic(query string) (traffic *xray.ClientTraffic, err error) {
@@ -4586,8 +4671,10 @@ func (s *InboundService) MigrationRequirements() {
 	defer func() {
 		if err == nil {
 			tx.Commit()
-			if dbErr := db.Exec(`VACUUM "main"`).Error; dbErr != nil {
-				logger.Warningf("VACUUM failed: %v", dbErr)
+			if !database.IsPostgres() {
+				if dbErr := db.Exec(`VACUUM "main"`).Error; dbErr != nil {
+					logger.Warningf("VACUUM failed: %v", dbErr)
+				}
 			}
 		} else {
 			tx.Rollback()
@@ -4726,48 +4813,57 @@ func (s *InboundService) MigrationRequirements() {
 	}
 
 	// Migrate old MultiDomain to External Proxy
-	var externalProxy []struct {
-		Id             int
-		Port           int
-		StreamSettings []byte
-	}
-	err = tx.Raw(`select id, port, stream_settings
-	from inbounds
-	WHERE protocol in ('vmess','vless','trojan')
-	  AND json_extract(stream_settings, '$.security') = 'tls'
-	  AND json_extract(stream_settings, '$.tlsSettings.settings.domains') IS NOT NULL`).Scan(&externalProxy).Error
-	if err != nil || len(externalProxy) == 0 {
+	var streamInbounds []model.Inbound
+	err = tx.Model(&model.Inbound{}).
+		Select("id, port, stream_settings").
+		Where("protocol IN ?", []string{"vmess", "vless", "trojan"}).
+		Find(&streamInbounds).Error
+	if err != nil {
 		return
 	}
 
-	for _, ep := range externalProxy {
-		var reverses interface{}
+	for _, ep := range streamInbounds {
+		if strings.TrimSpace(ep.StreamSettings) == "" {
+			continue
+		}
 		var stream map[string]interface{}
-		json.Unmarshal(ep.StreamSettings, &stream)
-		if tlsSettings, ok := stream["tlsSettings"].(map[string]interface{}); ok {
-			if settings, ok := tlsSettings["settings"].(map[string]interface{}); ok {
-				if domains, ok := settings["domains"].([]interface{}); ok {
-					for _, domain := range domains {
-						if domainMap, ok := domain.(map[string]interface{}); ok {
-							domainMap["forceTls"] = "same"
-							domainMap["port"] = ep.Port
-							domainMap["dest"] = domainMap["domain"].(string)
-							delete(domainMap, "domain")
-						}
+		if err := json.Unmarshal([]byte(ep.StreamSettings), &stream); err != nil || stream == nil {
+			continue
+		}
+		sec, _ := stream["security"].(string)
+		if sec != "tls" {
+			continue
+		}
+		tlsSettings, ok := stream["tlsSettings"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		settings, ok := tlsSettings["settings"].(map[string]interface{})
+		if !ok || settings["domains"] == nil {
+			continue
+		}
+		if domains, ok := settings["domains"].([]interface{}); ok {
+			for _, domain := range domains {
+				if domainMap, ok := domain.(map[string]interface{}); ok {
+					domainMap["forceTls"] = "same"
+					domainMap["port"] = ep.Port
+					if domStr, ok := domainMap["domain"].(string); ok {
+						domainMap["dest"] = domStr
+					} else {
+						domainMap["dest"] = fmt.Sprint(domainMap["domain"])
 					}
+					delete(domainMap, "domain")
 				}
-				reverses = settings["domains"]
-				delete(settings, "domains")
 			}
 		}
+		reverses := settings["domains"]
+		delete(settings, "domains")
 		stream["externalProxy"] = reverses
 		newStream, _ := json.MarshalIndent(stream, " ", "  ")
-		tx.Model(model.Inbound{}).Where("id = ?", ep.Id).Update("stream_settings", newStream)
+		tx.Model(model.Inbound{}).Where("id = ?", ep.Id).Update("stream_settings", string(newStream))
 	}
 
-	err = tx.Raw(`UPDATE inbounds
-	SET tag = REPLACE(tag, '0.0.0.0:', '')
-	WHERE INSTR(tag, '0.0.0.0:') > 0;`).Error
+	err = tx.Exec("UPDATE inbounds SET tag = REPLACE(tag, ?, ?) WHERE tag LIKE ?", "0.0.0.0:", "", "%0.0.0.0:%").Error
 	if err != nil {
 		return
 	}

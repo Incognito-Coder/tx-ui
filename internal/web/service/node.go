@@ -246,14 +246,66 @@ func (s *NodeService) DeleteNode(id int, force bool) error {
 	err := database.ExecWithRetry(3, func() error {
 		return db.Transaction(func(tx *gorm.DB) error {
 			if force && inboundCount > 0 {
-				var ibIds []int
-				_ = tx.Model(&model.Inbound{}).Where("node_id = ?", id).Pluck("id", &ibIds).Error
+				var ibs []model.Inbound
+				_ = tx.Where("node_id = ?", id).Find(&ibs).Error
+				ibIds := make([]int, 0, len(ibs))
+				emailSet := make(map[string]struct{})
+				for _, ib := range ibs {
+					ibIds = append(ibIds, ib.Id)
+					for _, e := range extractInboundEmails(ib.Settings) {
+						emailSet[e] = struct{}{}
+					}
+				}
 				if len(ibIds) > 0 {
+					var linkedEmails []string
+					_ = tx.Table("node_client_links").
+						Select("node_clients.email").
+						Joins("JOIN node_clients ON node_clients.id = node_client_links.node_client_id").
+						Where("node_client_links.inbound_id IN ?", ibIds).
+						Pluck("node_clients.email", &linkedEmails).Error
+					for _, e := range linkedEmails {
+						if e = strings.TrimSpace(e); e != "" {
+							emailSet[e] = struct{}{}
+						}
+					}
+
 					_ = tx.Where("inbound_id IN ?", ibIds).Delete(&model.NodeClientLink{}).Error
-					_ = tx.Where("inbound_id IN ?", ibIds).Delete(&model.InboundClientIps{}).Error
 					_ = tx.Where("inbound_id IN ?", ibIds).Delete(&xray.ClientTraffic{}).Error
 					if err := tx.Where("node_id = ?", id).Delete(&model.Inbound{}).Error; err != nil {
 						return err
+					}
+
+					// Clean up InboundClientIps only for emails no longer present in any remaining inbound or link.
+					if len(emailSet) > 0 {
+						remainingEmails := make(map[string]struct{})
+						var otherIbs []model.Inbound
+						if tx.Select("id, settings").Find(&otherIbs).Error == nil {
+							for _, ib := range otherIbs {
+								for _, e := range extractInboundEmails(ib.Settings) {
+									remainingEmails[strings.ToLower(e)] = struct{}{}
+								}
+							}
+						}
+						var remLinked []string
+						if tx.Table("node_client_links").
+							Select("node_clients.email").
+							Joins("JOIN node_clients ON node_clients.id = node_client_links.node_client_id").
+							Pluck("node_clients.email", &remLinked).Error == nil {
+							for _, e := range remLinked {
+								if e = strings.TrimSpace(e); e != "" {
+									remainingEmails[strings.ToLower(e)] = struct{}{}
+								}
+							}
+						}
+						orphanEmails := make([]string, 0, len(emailSet))
+						for e := range emailSet {
+							if _, stillUsed := remainingEmails[strings.ToLower(e)]; !stillUsed {
+								orphanEmails = append(orphanEmails, e)
+							}
+						}
+						if len(orphanEmails) > 0 {
+							_ = tx.Where("client_email IN ?", orphanEmails).Delete(&model.InboundClientIps{}).Error
+						}
 					}
 				}
 			}

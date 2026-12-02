@@ -582,6 +582,7 @@ telegramBotLanguage = "Idioma del bot de Telegram"
 
 [pages.xray]
 title = "Xray Configuración"
+infoDesc = "Cada cambio realizado aquí debe ser guardado. Por favor, reinicie Xray para aplicar los cambios."
 minClientVersion = "Versión mínima del cliente"
 minClientVersionPlaceholder = "26.3.27 (valor predeterminado de Xray)"
 save = "Guardar configuración"

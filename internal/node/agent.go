@@ -324,15 +324,30 @@ func writeJSON(w http.ResponseWriter, status int, payload interface{}) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
+var hostTelemetry struct {
+	mu         sync.Mutex
+	lastSample time.Time
+	cpuPct     float64
+	memUsed    uint64
+	memTotal   uint64
+}
+
 func collectHostTelemetry() (cpuPct float64, memUsed uint64, memTotal uint64) {
+	hostTelemetry.mu.Lock()
+	defer hostTelemetry.mu.Unlock()
+
+	if !hostTelemetry.lastSample.IsZero() && time.Since(hostTelemetry.lastSample) < 2*time.Second {
+		return hostTelemetry.cpuPct, hostTelemetry.memUsed, hostTelemetry.memTotal
+	}
 	if vals, err := cpu.Percent(0, false); err == nil && len(vals) > 0 {
-		cpuPct = vals[0]
+		hostTelemetry.cpuPct = vals[0]
 	}
 	if vm, err := mem.VirtualMemory(); err == nil && vm != nil {
-		memUsed = vm.Used
-		memTotal = vm.Total
+		hostTelemetry.memUsed = vm.Used
+		hostTelemetry.memTotal = vm.Total
 	}
-	return cpuPct, memUsed, memTotal
+	hostTelemetry.lastSample = time.Now()
+	return hostTelemetry.cpuPct, hostTelemetry.memUsed, hostTelemetry.memTotal
 }
 
 func (a *Agent) statusSnapshot() (running bool, xrayVer, xrayErr, hash string) {
@@ -837,8 +852,16 @@ func (a *Agent) handleHotSync(w http.ResponseWriter, r *http.Request) {
 	if req.NewConfigHash != "" {
 		a.mu.Lock()
 		a.currentHash = req.NewConfigHash
+		if len(req.NewConfig) > 0 {
+			a.lastConfigJSON = req.NewConfig
+		}
+		savedConfig := a.lastConfigJSON
+		savedHash := a.currentHash
 		currentHash = req.NewConfigHash
 		a.mu.Unlock()
+		if len(savedConfig) > 0 {
+			a.saveState(savedConfig, savedHash)
+		}
 	}
 
 	writeJSON(w, http.StatusOK, HotSyncResponse{

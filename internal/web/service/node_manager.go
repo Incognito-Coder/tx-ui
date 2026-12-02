@@ -471,7 +471,7 @@ func HotSyncNode(nodeId int, ops []node.HotSyncOp) {
 	}
 
 	var xs XrayService
-	_, _, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
+	_, rawCfg, expectedHash, hashErr := xs.GetXrayConfigForNode(n.Id, n)
 	if hashErr != nil {
 		mu.Unlock()
 		MarkNodeDirty(nodeId)
@@ -483,6 +483,7 @@ func HotSyncNode(nodeId int, ops []node.HotSyncOp) {
 	var resp node.HotSyncResponse
 	callErr := doNodeRequest(ctx, n, http.MethodPost, "/api/node/hotSync", node.HotSyncRequest{
 		Ops:           ops,
+		NewConfig:     rawCfg,
 		NewConfigHash: expectedHash,
 	}, &resp)
 	cancel()

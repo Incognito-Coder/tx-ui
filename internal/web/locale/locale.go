@@ -4,6 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"strings"
+	"sync"
 
 	"x-ui/internal/logger"
 
@@ -17,6 +18,7 @@ var (
 	i18nBundle   *i18n.Bundle
 	LocalizerWeb *i18n.Localizer
 	LocalizerBot *i18n.Localizer
+	localizerMu  sync.RWMutex
 )
 
 type I18nType string
@@ -57,25 +59,20 @@ func createTemplateData(params []string, seperator ...string) map[string]interfa
 	templateData := make(map[string]interface{})
 	for _, param := range params {
 		parts := strings.SplitN(param, sep, 2)
+		if len(parts) != 2 {
+			continue
+		}
 		templateData[parts[0]] = parts[1]
 	}
 
 	return templateData
 }
 
-func I18n(i18nType I18nType, key string, params ...string) string {
-	var localizer *i18n.Localizer
-
-	switch i18nType {
-	case "bot":
-		localizer = LocalizerBot
-	case "web":
-		localizer = LocalizerWeb
-	default:
-		logger.Errorf("Invalid type for I18n: %s", i18nType)
+func localizeWith(localizer *i18n.Localizer, key string, params ...string) string {
+	if localizer == nil {
+		logger.Errorf("Localizer is not initialized for key: %s", key)
 		return ""
 	}
-
 	templateData := createTemplateData(params)
 
 	msg, err := localizer.Localize(&i18n.LocalizeConfig{
@@ -90,13 +87,35 @@ func I18n(i18nType I18nType, key string, params ...string) string {
 	return msg
 }
 
+func I18n(i18nType I18nType, key string, params ...string) string {
+	var localizer *i18n.Localizer
+
+	localizerMu.RLock()
+	switch i18nType {
+	case Bot:
+		localizer = LocalizerBot
+	case Web:
+		localizer = LocalizerWeb
+	default:
+		localizerMu.RUnlock()
+		logger.Errorf("Invalid type for I18n: %s", i18nType)
+		return ""
+	}
+	localizerMu.RUnlock()
+
+	return localizeWith(localizer, key, params...)
+}
+
 func initTGBotLocalizer(settingService SettingService) error {
 	botLang, err := settingService.GetTgLang()
 	if err != nil {
 		return err
 	}
 
-	LocalizerBot = i18n.NewLocalizer(i18nBundle, botLang)
+	localizer := i18n.NewLocalizer(i18nBundle, botLang)
+	localizerMu.Lock()
+	LocalizerBot = localizer
+	localizerMu.Unlock()
 	return nil
 }
 
@@ -110,10 +129,20 @@ func LocalizerMiddleware() gin.HandlerFunc {
 			lang = c.GetHeader("Accept-Language")
 		}
 
-		LocalizerWeb = i18n.NewLocalizer(i18nBundle, lang)
+		reqLocalizer := i18n.NewLocalizer(i18nBundle, lang)
+		localizerMu.Lock()
+		LocalizerWeb = reqLocalizer
+		localizerMu.Unlock()
 
-		c.Set("localizer", LocalizerWeb)
-		c.Set("I18n", I18n)
+		i18nFunc := func(i18nType I18nType, key string, params ...string) string {
+			if i18nType == Web {
+				return localizeWith(reqLocalizer, key, params...)
+			}
+			return I18n(i18nType, key, params...)
+		}
+
+		c.Set("localizer", reqLocalizer)
+		c.Set("I18n", i18nFunc)
 		c.Next()
 	}
 }

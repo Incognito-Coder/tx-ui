@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"x-ui/internal/database"
+	"x-ui/internal/database/model"
 	"x-ui/internal/logger"
 	"x-ui/internal/web/service"
 	"x-ui/xray"
@@ -66,17 +67,35 @@ func (j *AutoDeleteDepletedClientsJob) Run() {
 				logger.Warningf("failed to get inbound %v: %v", traffic.InboundId, err)
 				continue
 			}
-			_, client, err := j.inboundService.GetClientByEmail(traffic.Email)
+			clients, err := j.inboundService.GetClients(inbound)
 			if err != nil {
-				logger.Warningf("failed to get client %v: %v", traffic.Email, err)
+				logger.Warningf("failed to get clients for inbound %v: %v", traffic.InboundId, err)
 				continue
 			}
 
-			clientId := client.ID
-			if inbound.Protocol == "trojan" {
-				clientId = client.Password
-			} else if inbound.Protocol == "shadowsocks" {
-				clientId = client.Email
+			var matched *model.Client
+			for i := range clients {
+				if clients[i].Email == traffic.Email {
+					matched = &clients[i]
+					break
+				}
+			}
+			if matched == nil {
+				logger.Warningf("failed to get client %v in inbound %v", traffic.Email, traffic.InboundId)
+				continue
+			}
+
+			clientId := matched.ID
+			switch inbound.Protocol {
+			case model.Trojan:
+				clientId = matched.Password
+			case model.Shadowsocks, model.WireGuard, model.AmneziaWG, model.MTProto:
+				clientId = matched.Email
+			case model.Hysteria:
+				clientId = matched.Auth
+			}
+			if clientId == "" {
+				clientId = matched.Email
 			}
 
 			_, err = j.inboundService.DelInboundClient(traffic.InboundId, clientId)

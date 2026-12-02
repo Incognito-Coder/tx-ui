@@ -106,14 +106,18 @@
         <template v-if="dbInbound.hasLink() && !dbInbound.isWireguard && !dbInbound.isAmneziaWG">
             {{ i18n "security" }}
             <a-tag :color="inbound.stream.security == 'none' ? 'red' : 'green'">[[ inbound.stream.security ]]</a-tag>
-            <br/>
-            <td>Authentication</td>
-            <a-tag :color="inbound.settings.selectedAuth ? 'green' : 'red'">[[ inbound.settings.selectedAuth ? inbound.settings.selectedAuth : '' ]]</a-tag>
-            <br/>
-            {{ i18n "encryption" }}
-            <a-tag :color="inbound.settings.encryption ? 'green' : 'red'">[[ inbound.settings.encryption ? inbound.settings.encryption : '' ]]</a-tag>
-            <br/>
+            <template v-if="inbound.settings && inbound.settings.selectedAuth">
+                <br/>
+                Authentication
+                <a-tag color="green">[[ inbound.settings.selectedAuth ]]</a-tag>
+            </template>
+            <template v-if="inbound.settings && inbound.settings.encryption">
+                <br/>
+                {{ i18n "encryption" }}
+                <a-tag color="green">[[ inbound.settings.encryption ]]</a-tag>
+            </template>
             <template v-if="inbound.stream.security != 'none'">
+                <br/>
                 {{ i18n "domainName" }}
                 <a-tag :color="inbound.serverName ? 'green' : 'orange'" v-if="inbound.serverName">[[ inbound.serverName ? inbound.serverName : '' ]]</a-tag>
                 <a-tag color="orange" v-else>{{ i18n "none" }}</a-tag>
