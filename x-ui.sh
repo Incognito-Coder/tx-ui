@@ -31,51 +31,51 @@ LOGW() {
 ui_box_top() {
     _title="$1"
     _c="${2:-$cyan}"
-    printf '%b\n' "${_c}â•­â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•®${plain}"
+    printf '%b\n' "${_c}╭────────────────────────────────────────────────────────╮${plain}"
     if [ -n "$_title" ]; then
-        printf '%b' "${_c}â”‚ ${white}"
-        printf '%-52s' "$_title"
-        printf '%b\n' "${plain} ${_c}â”‚${plain}"
-        printf '%b\n' "${_c}â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤${plain}"
+        printf '%b' "${_c}│ ${white}"
+        printf '%-54s' "$_title"
+        printf '%b\n' "${plain} ${_c}│${plain}"
+        printf '%b\n' "${_c}├────────────────────────────────────────────────────────┤${plain}"
     fi
 }
 
 ui_box_rule() {
     _c="${1:-$cyan}"
-    printf '%b\n' "${_c}â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤${plain}"
+    printf '%b\n' "${_c}├────────────────────────────────────────────────────────┤${plain}"
 }
 
 ui_box_line() {
     _text="$1"
     _c="${2:-$cyan}"
-    printf '%b' "${_c}â”‚ ${plain}"
-    printf '%-52s' "$_text"
-    printf '%b\n' " ${_c}â”‚${plain}"
+    printf '%b' "${_c}│ ${plain}"
+    printf '%-54s' "$_text"
+    printf '%b\n' " ${_c}│${plain}"
 }
 
 ui_menu_item() {
     _num="$1"
     _label="$2"
-    printf '%b' "${cyan}â”‚ ${green}"
+    printf '%b' "${cyan}│ ${green}"
     printf '%3s.' "$_num"
     printf '%b' "${plain} "
-    printf '%-47s' "$_label"
-    printf '%b\n' " ${cyan}â”‚${plain}"
+    printf '%-49s' "$_label"
+    printf '%b\n' " ${cyan}│${plain}"
 }
 
 ui_kv_item() {
     _cmd="$1"
     _desc="$2"
-    printf '%b' "${cyan}â”‚ ${blue}"
+    printf '%b' "${cyan}│ ${blue}"
     printf '%-22s' "$_cmd"
     printf '%b' "${plain} - "
-    printf '%-27s' "$_desc"
-    printf '%b\n' " ${cyan}â”‚${plain}"
+    printf '%-29s' "$_desc"
+    printf '%b\n' " ${cyan}│${plain}"
 }
 
 ui_box_bottom() {
     _c="${1:-$cyan}"
-    printf '%b\n' "${_c}â•°â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â•¯${plain}"
+    printf '%b\n' "${_c}╰────────────────────────────────────────────────────────╯${plain}"
 }
 
 prompt_read() {
@@ -395,7 +395,7 @@ confirm_restart() {
     fi
 }
 
-before_show_menu() {
+wait_for_enter() {
     echo ""
     printf '%b' "${yellow}Press enter to return to the main menu: ${plain}"
     if [ -t 0 ]; then
@@ -403,7 +403,34 @@ before_show_menu() {
     elif [ -r /dev/tty ]; then
         read -r temp < /dev/tty || true
     fi
+}
+
+before_show_menu() {
+    wait_for_enter
     show_menu
+}
+
+reload_or_show_menu() {
+    wait_for_enter
+    if [ -x /usr/bin/x-ui ]; then
+        exec /usr/bin/x-ui
+    fi
+    show_menu
+}
+
+install_xui_script() {
+    _url="$1"
+    _tmp_xui="/usr/bin/.x-ui.tmp.$$"
+    rm -f "$_tmp_xui"
+    if download_file "$_url" "$_tmp_xui" && [ -s "$_tmp_xui" ]; then
+        chmod +x "$_tmp_xui"
+        mv -f "$_tmp_xui" /usr/bin/x-ui
+        chmod +x /usr/local/x-ui/x-ui.sh 2>/dev/null || true
+        ln -sf /usr/bin/x-ui /usr/bin/tx-ui
+        return 0
+    fi
+    rm -f "$_tmp_xui"
+    return 1
 }
 
 install() {
@@ -430,7 +457,7 @@ update() {
     if [ $? -eq 0 ]; then
         LOGI "Update is complete, Panel has automatically restarted"
         if [ $# -eq 0 ]; then
-            before_show_menu
+            reload_or_show_menu
         fi
     fi
 }
@@ -446,13 +473,10 @@ update_menu() {
         return 0
     fi
 
-    if download_file "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/main/x-ui.sh" /usr/bin/x-ui; then
-        chmod +x /usr/local/x-ui/x-ui.sh 2>/dev/null || true
-        chmod +x /usr/bin/x-ui
-        ln -sf /usr/bin/x-ui /usr/bin/tx-ui
+    if install_xui_script "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/main/x-ui.sh"; then
         printf '%b\n' "${green}Update successful.${plain}"
         if [ $# -eq 0 ]; then
-            before_show_menu
+            reload_or_show_menu
         fi
     else
         printf '%b\n' "${red}Failed to update the menu.${plain}"
@@ -472,6 +496,9 @@ legacy_version() {
 
     echo "Downloading and installing panel version $tag_version..."
     run_remote_script "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/v${tag_version}/install.sh" "v${tag_version}"
+    if [ $? -eq 0 ] && [ $# -eq 0 ]; then
+        reload_or_show_menu
+    fi
 }
 
 delete_script() {
@@ -996,15 +1023,13 @@ EOF
 }
 
 update_shell() {
-    if ! download_file "https://github.com/Incognito-Coder/tx-ui/raw/main/x-ui.sh" /usr/bin/x-ui; then
+    if ! install_xui_script "https://github.com/Incognito-Coder/tx-ui/raw/main/x-ui.sh"; then
         echo ""
         LOGE "Failed to download script, Please check whether the machine can connect Github"
         before_show_menu
     else
-        chmod +x /usr/bin/x-ui
-        ln -sf /usr/bin/x-ui /usr/bin/tx-ui
-        LOGI "Upgrade script succeeded, Please rerun the script"
-        before_show_menu
+        LOGI "Upgrade script succeeded"
+        reload_or_show_menu
     fi
 }
 
@@ -2583,13 +2608,13 @@ EOF
 
     echo ""
     ui_box_top "PostgreSQL Installed & Verified Successfully" "$green"
-    printf '%b\n' "${green}â”‚${plain}  Host:     ${yellow}${_val:-127.0.0.1}${plain}"
-    printf '%b\n' "${green}â”‚${plain}  Port:     ${yellow}${pg_port}${plain}"
-    printf '%b\n' "${green}â”‚${plain}  Database: ${yellow}${pg_dbname}${plain}"
-    printf '%b\n' "${green}â”‚${plain}  User:     ${yellow}${pg_user}${plain}"
-    printf '%b\n' "${green}â”‚${plain}  Password: ${yellow}${pg_pass}${plain}"
-    printf '%b\n' "${green}â”‚${plain}  SSL Mode: ${yellow}disable${plain}"
-    printf '%b\n' "${green}â”‚${plain}  Env File: ${yellow}/etc/x-ui/x-ui.env${plain}"
+    printf '%b\n' "${green}│${plain}  Host:     ${yellow}${_val:-127.0.0.1}${plain}"
+    printf '%b\n' "${green}│${plain}  Port:     ${yellow}${pg_port}${plain}"
+    printf '%b\n' "${green}│${plain}  Database: ${yellow}${pg_dbname}${plain}"
+    printf '%b\n' "${green}│${plain}  User:     ${yellow}${pg_user}${plain}"
+    printf '%b\n' "${green}│${plain}  Password: ${yellow}${pg_pass}${plain}"
+    printf '%b\n' "${green}│${plain}  SSL Mode: ${yellow}disable${plain}"
+    printf '%b\n' "${green}│${plain}  Env File: ${yellow}/etc/x-ui/x-ui.env${plain}"
     ui_box_bottom "$green"
     echo ""
 

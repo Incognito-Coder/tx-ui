@@ -3,7 +3,9 @@
 red='\033[0;31m'
 green='\033[0;32m'
 blue='\033[0;34m'
+cyan='\033[0;36m'
 yellow='\033[0;33m'
+white='\033[1;37m'
 plain='\033[0m'
 
 cur_dir=$(pwd)
@@ -19,6 +21,46 @@ LOGE() {
 
 LOGI() {
     printf '%b\n' "${green}[INF] $* ${plain}"
+}
+
+LOGW() {
+    printf '%b\n' "${yellow}[WRN] $* ${plain}"
+}
+
+# Aligned Unicode box-drawing helpers (56-char inner width)
+ui_box_top() {
+    _title="$1"
+    _c="${2:-$cyan}"
+    printf '%b\n' "${_c}╭────────────────────────────────────────────────────────╮${plain}"
+    if [ -n "$_title" ]; then
+        printf '%b' "${_c}│ ${white}"
+        printf '%-54s' "$_title"
+        printf '%b\n' "${plain} ${_c}│${plain}"
+        printf '%b\n' "${_c}├────────────────────────────────────────────────────────┤${plain}"
+    fi
+}
+
+ui_box_line() {
+    _text="$1"
+    _c="${2:-$cyan}"
+    printf '%b' "${_c}│ ${plain}"
+    printf '%-54s' "$_text"
+    printf '%b\n' " ${_c}│${plain}"
+}
+
+ui_kv_item() {
+    _cmd="$1"
+    _desc="$2"
+    printf '%b' "${cyan}│ ${blue}"
+    printf '%-22s' "$_cmd"
+    printf '%b' "${plain} - "
+    printf '%-29s' "$_desc"
+    printf '%b\n' " ${cyan}│${plain}"
+}
+
+ui_box_bottom() {
+    _c="${1:-$cyan}"
+    printf '%b\n' "${_c}╰────────────────────────────────────────────────────────╯${plain}"
 }
 
 # Portable interactive prompt helper (works even when script is piped to sh)
@@ -696,16 +738,24 @@ install_x_ui() {
     fi
     chmod +x bin/mtg* 2>/dev/null || true
 
-    # Install management CLI script (prefer bundled script for versioned installs, fetch main on latest with local fallback)
+    # Install management CLI script atomically so an active /bin/sh parent process keeps its open inode intact
+    _tmp_xui="/usr/bin/.x-ui.tmp.$$"
+    rm -f "$_tmp_xui"
     if [ $# -gt 0 ] && [ -f /usr/local/x-ui/x-ui.sh ]; then
-        cp -f /usr/local/x-ui/x-ui.sh /usr/bin/x-ui
-    elif ! download_file "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/main/x-ui.sh" /usr/bin/x-ui; then
+        cp -f /usr/local/x-ui/x-ui.sh "$_tmp_xui"
+    elif ! download_file "https://raw.githubusercontent.com/Incognito-Coder/tx-ui/main/x-ui.sh" "$_tmp_xui"; then
         if [ -f /usr/local/x-ui/x-ui.sh ]; then
-            cp -f /usr/local/x-ui/x-ui.sh /usr/bin/x-ui
+            cp -f /usr/local/x-ui/x-ui.sh "$_tmp_xui"
         fi
     fi
+    if [ -s "$_tmp_xui" ]; then
+        chmod +x "$_tmp_xui"
+        mv -f "$_tmp_xui" /usr/bin/x-ui
+    else
+        rm -f "$_tmp_xui"
+    fi
     chmod +x /usr/local/x-ui/x-ui.sh 2>/dev/null || true
-    chmod +x /usr/bin/x-ui
+    chmod +x /usr/bin/x-ui 2>/dev/null || true
     ln -sf /usr/bin/x-ui /usr/bin/tx-ui
 
     config_after_install
@@ -733,7 +783,8 @@ install_x_ui() {
 }
 
 echo ""
-ui_box_top "TX-UI Installer"
+ui_box_top ""
+ui_box_line "TX-UI Installer"
 ui_box_bottom
 install_base
 install_x_ui "$@"
