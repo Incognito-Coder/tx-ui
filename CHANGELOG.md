@@ -5,9 +5,16 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.0.0] - 2026-12-02
 
 ### 🐛 Bug Fixes & Improvements
+- **Installer & Shell CLI Update Reliability (`install.sh`, `x-ui.sh`)**:
+  - Defined missing `LOGW`, `ui_box_top`, `ui_box_line`, `ui_kv_item`, `ui_box_bottom`, and `cyan`/`white` colors in `install.sh` so installer summaries render cleanly on `/bin/sh`.
+  - Replaced in-place overwrites of `/usr/bin/x-ui` in `install.sh`, `update_menu()`, and `update_shell()` with atomic temp-file staging (`mv -f`) and interactive `reload_or_show_menu` (`exec /usr/bin/x-ui`), preventing running `/bin/sh` (`dash`) scripts from hitting offset/syntax errors during self-upgrades.
+  - Restored true UTF-8 box-drawing characters (`╭─╮│├─┤╰─╯`) and consistent 58-column padding across `ui_box_*` helpers and PostgreSQL summary boxes in `x-ui.sh`.
+- **Database Integrity Status Badge (`internal/web/html/xui/settings.html`, `internal/database/maintenance.go`)**:
+  - Fixed PostgreSQL `ok (PostgreSQL)` integrity status rendering as a red error tag in `settings.html` by matching `ok`, `ok ...`, and `ok(...)` in `dbIntegrityOk` (with a `blue` spinning `sync` state while loading).
+  - Updated `GetDBStatus()` for PostgreSQL to verify connectivity via `SELECT 1;` if `pg_database_size(current_database())` fails instead of unconditionally reporting `"ok (PostgreSQL)"`.
 - **UI, Theme & Responsive Layout Fixes**:
   - **Light Mode & Theme Submenu Polish (`themeSwitch.html`, `panel.css`)**: Removed pre-mount `.dark` class mutations on `#app` (preventing Vue 2 `staticClass` lock-in) and exposed reactive `currentTheme` so switching between Dark, Ultra-Dark, and Light modes updates cleanly; compacted theme swatch spacing with auto scroll-into-view and scoped `.panel-menu-logout` rules away from `:last-child` so `Theme Color` no longer displays a logout divider or red hover tint.
   - **Sidebar Rendering & Dark Empty-State SVGs (`common_sider.html`, `panel.css`, `controller/util.go`)**: Removed `breakpoint="md"` from `#sider` and disabled `.anticon + span` width/opacity transition lag so sidebar labels remain unclipped at full width during `fullPage` captures and desktop collapses cleanly; styled Ant Design Vue 1.7 `<svg>` empty-state placeholders for Dark Mode; and used `c.Request.URL.Path` for `request_uri` so routes with query parameters (e.g., `/panel/clients?inboundId=1`) keep the sidebar selection active.
@@ -20,8 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Backend Reliability, Concurrency & Node Sync**:
   - **Client Updates, Renewal & Auto-Delete (`service/node_client.go`, `controller/node_client.go`, `auto_delete_depleted_clients_job.go`)**: Passed `database.GetDB()` instead of the committed transaction in `AutoRenewNodeClients`, unified JSON and form field binding (`secret`, `adTag`, `preSharedKey`/`psk`, `publicKey`, `privateKey`, `forwardedPorts`, `limitIp`, `tgId`, `auth`, `security`) in `NodeClientController.update`, and scoped `AutoDeleteDepletedClientsJob` client lookups to `traffic.InboundId` across all supported protocols.
   - **Localization, Node Agent & Input Guards (`locale.go`, `internal/node/`, `node_manager.go`, `server.go`, `warp.go`)**: Added `sync.RWMutex`, request-scoped localizers, nil checks, and parameter separator guards in `locale`; persisted `NewConfig` payloads in `Agent.handleHotSync` and added a 2-second mutex cache on `collectHostTelemetry`; guarded `GetXrayLogs` negative counts/line bounds and Xray key-pair parsing in `ServerService`; and added 30s HTTP client timeouts and safe JSON assertions in `WarpService`.
-
-## [v1.0.0] - 2026-12-01
 
 ### 🚀 Features & Enhancements
 - **Port-Scoped Remote Node Services & Multi-Panel Host Isolation**:

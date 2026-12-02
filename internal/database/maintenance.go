@@ -75,11 +75,18 @@ func GetDBStatus() (*DBStatus, error) {
 		var dbSize int64
 		if err := db.Raw("SELECT pg_database_size(current_database());").Scan(&dbSize).Error; err == nil {
 			status.Size = dbSize
+			status.IntegrityCheck = "ok (PostgreSQL)"
+		} else {
+			var probe int
+			if pingErr := db.Raw("SELECT 1;").Scan(&probe).Error; pingErr != nil {
+				status.IntegrityCheck = fmt.Sprintf("Error: %v", pingErr)
+			} else {
+				status.IntegrityCheck = "ok (PostgreSQL)"
+			}
 		}
 		status.TotalSize = status.Size
 		status.SizeFormatted = FormatBytes(status.Size)
 		status.TotalSizeFormatted = FormatBytes(status.TotalSize)
-		status.IntegrityCheck = "ok (PostgreSQL)"
 	} else {
 		if currentDBPath != "" {
 			if fi, err := os.Stat(currentDBPath); err == nil {

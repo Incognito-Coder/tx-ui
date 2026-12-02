@@ -375,8 +375,8 @@
                                                 <a-col :xs="12" :sm="6">
                                                     <div style="font-size: 11px; color: var(--ui-text-muted); text-transform: uppercase;">{{ i18n "pages.settings.dbIntegrity" }}</div>
                                                     <div style="margin-top: 2px;">
-                                                        <a-tag :color="dbStatus.integrityCheck === 'ok' ? 'green' : 'red'">
-                                                            <a-icon :type="dbStatus.integrityCheck === 'ok' ? 'check-circle' : 'close-circle'"></a-icon>
+                                                        <a-tag :color="dbIntegrityTagColor">
+                                                            <a-icon :type="dbIntegrityIconType" :spin="!dbStatus.integrityCheck"></a-icon>
                                                             [[ dbStatus.integrityCheck || 'checking' ]]
                                                         </a-tag>
                                                     </div>
@@ -2128,6 +2128,18 @@
             },
         },
         computed: {
+            dbIntegrityOk() {
+                const status = String(this.dbStatus?.integrityCheck || '').trim().toLowerCase();
+                return status === 'ok' || status.startsWith('ok ') || status.startsWith('ok(');
+            },
+            dbIntegrityTagColor() {
+                if (!this.dbStatus?.integrityCheck) return 'blue';
+                return this.dbIntegrityOk ? 'green' : 'red';
+            },
+            dbIntegrityIconType() {
+                if (!this.dbStatus?.integrityCheck) return 'sync';
+                return this.dbIntegrityOk ? 'check-circle' : 'close-circle';
+            },
             fragment: {
                 get: function () {
                     return this.allSetting?.subJsonFragment != "";
