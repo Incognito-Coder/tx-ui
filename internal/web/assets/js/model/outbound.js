@@ -1502,11 +1502,58 @@ class Outbound extends CommonClass {
     }
 
     static fromJson(json = {}) {
+        const stream = StreamSettings.fromJson(json.streamSettings);
+        if (json.protocol === Protocols.Freedom && json.settings) {
+            if (Array.isArray(json.settings.noises) && json.settings.noises.length > 0) {
+                const migratedNoise = json.settings.noises
+                    .map(n => {
+                        if (!n || typeof n !== 'object') return null;
+                        const item = {};
+                        if (n.delay) item.delay = n.delay;
+                        if (n.type === 'rand') {
+                            item.type = 'array';
+                            if (n.packet) item.rand = n.packet;
+                            else if (n.rand) item.rand = n.rand;
+                            item.randRange = n.randRange || '0-255';
+                        } else if (n.type) {
+                            item.type = n.type;
+                            if (n.packet) item.packet = n.packet;
+                            if (n.rand) item.rand = n.rand;
+                            if (n.randRange) item.randRange = n.randRange;
+                        } else {
+                            if (n.packet) item.packet = n.packet;
+                            if (n.rand) item.rand = n.rand;
+                            if (n.randRange) item.randRange = n.randRange;
+                        }
+                        return Object.keys(item).length > 0 ? item : null;
+                    })
+                    .filter(Boolean);
+                if (migratedNoise.length > 0) {
+                    stream.addUdpMask('noise');
+                    const added = stream.finalmask.udp[stream.finalmask.udp.length - 1];
+                    added.settings.noise = migratedNoise;
+                }
+            }
+            if (json.settings.fragment && Object.keys(json.settings.fragment).length > 0) {
+                const f = json.settings.fragment;
+                const fragSettings = {};
+                if (f.packets) fragSettings.packets = f.packets;
+                if (f.length) fragSettings.length = f.length;
+                if (f.delay) fragSettings.delay = f.delay;
+                else if (f.interval) fragSettings.delay = f.interval;
+                if (f.maxSplit) fragSettings.maxSplit = f.maxSplit;
+                if (Object.keys(fragSettings).length > 0) {
+                    stream.addTcpMask('fragment');
+                    const added = stream.finalmask.tcp[stream.finalmask.tcp.length - 1];
+                    added.settings = added._getDefaultSettings('fragment', fragSettings);
+                }
+            }
+        }
         return new Outbound(
             json.tag,
             json.protocol,
             Outbound.Settings.fromJson(json.protocol, json.settings),
-            StreamSettings.fromJson(json.streamSettings),
+            stream,
             json.sendThrough,
             Mux.fromJson(json.mux),
         )
@@ -1933,6 +1980,10 @@ class Outbound extends CommonClass {
         return [Protocols.VMess, Protocols.VLESS, Protocols.Trojan, Protocols.Shadowsocks, Protocols.Hysteria, Protocols.Masque, Protocols.MASQUE].includes(this.protocol);
     }
 
+    canEnableFinalMask() {
+        return this.canEnableStream() || this.protocol === Protocols.Freedom;
+    }
+
     canEnableMux() {
         if (this.settings.flow && this.settings.flow !== '') {
             this.mux.enabled = false;
@@ -1984,8 +2035,15 @@ class Outbound extends CommonClass {
         if (this.canEnableStream()) {
             stream = this.stream.toJson();
         } else {
-            if (this.stream?.sockopt)
-                stream = {sockopt: this.stream.sockopt.toJson()};
+            const sockopt = this.stream?.sockopt ? this.stream.sockopt.toJson() : undefined;
+            const fm = (this.protocol === Protocols.Freedom && this.stream?.hasFinalMask)
+                ? this.stream.finalmask.toJson(true)
+                : undefined;
+            if (sockopt || fm) {
+                stream = {};
+                if (sockopt) stream.sockopt = sockopt;
+                if (fm) stream.finalmask = fm;
+            }
         }
         return {
             tag: this.tag == '' ? undefined : this.tag,
@@ -2118,8 +2176,6 @@ Outbound.FreedomSettings = class extends CommonClass {
         return {
             domainStrategy: ObjectUtil.isEmpty(this.domainStrategy) ? undefined : this.domainStrategy,
             redirect: ObjectUtil.isEmpty(this.redirect) ? undefined : this.redirect,
-            fragment: Object.keys(this.fragment).length === 0 ? undefined : this.fragment,
-            noises: this.noises.length === 0 ? undefined : Outbound.FreedomSettings.Noise.toJsonArray(this.noises),
             finalRules: this.finalRules.length === 0 ? undefined : Outbound.FreedomSettings.FinalRule.toJsonArray(this.finalRules),
         };
     }

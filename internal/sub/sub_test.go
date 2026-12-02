@@ -189,3 +189,44 @@ func TestGetFallbackMasterDBAgnosticAndNilSafe(t *testing.T) {
 		t.Fatalf("expected error for missing fallback master instead of nil dereference")
 	}
 }
+
+func TestSubJsonServiceFreedomNoisesAndFragmentUsesFinalMask(t *testing.T) {
+	frag := `{"packets":"tlshello","length":"100-200","interval":"10-20","maxSplit":"300-400"}`
+	noises := `[{"type":"rand","packet":"10-20","delay":"10-16","applyTo":"ip"}]`
+	svc := NewSubJsonService(frag, noises, "", "", nil)
+
+	var directOut map[string]interface{}
+	for _, raw := range svc.defaultOutbounds {
+		var ob map[string]interface{}
+		if err := json.Unmarshal(raw, &ob); err == nil && ob["tag"] == "direct_out" {
+			directOut = ob
+			break
+		}
+	}
+	if directOut == nil {
+		t.Fatalf("expected direct_out outbound in SubJsonService")
+	}
+
+	settings, _ := directOut["settings"].(map[string]interface{})
+	if _, hasNoises := settings["noises"]; hasNoises {
+		t.Fatalf("direct_out must not emit deprecated settings.noises")
+	}
+	if _, hasFrag := settings["fragment"]; hasFrag {
+		t.Fatalf("direct_out must not emit deprecated settings.fragment")
+	}
+	if _, hasDS := settings["domainStrategy"]; hasDS {
+		t.Fatalf("direct_out must not emit deprecated settings.domainStrategy")
+	}
+
+	stream, _ := directOut["streamSettings"].(map[string]interface{})
+	sockopt, _ := stream["sockopt"].(map[string]interface{})
+	if sockopt["domainStrategy"] != "UseIP" {
+		t.Fatalf("expected sockopt.domainStrategy=UseIP, got %v", sockopt["domainStrategy"])
+	}
+	fm, _ := stream["finalmask"].(map[string]interface{})
+	tcpMasks, _ := fm["tcp"].([]interface{})
+	udpMasks, _ := fm["udp"].([]interface{})
+	if len(tcpMasks) != 1 || len(udpMasks) != 1 {
+		t.Fatalf("expected 1 tcp and 1 udp finalmask on direct_out, got tcp=%v udp=%v", tcpMasks, udpMasks)
+	}
+}

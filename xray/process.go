@@ -457,6 +457,9 @@ func (p *process) Start() (err error) {
 	fromFile := p.config == nil
 	var data []byte
 	if !fromFile {
+		if normalized, changed, normErr := NormalizeOutboundsJSON(p.config.OutboundConfigs); normErr == nil && changed {
+			p.config.OutboundConfigs = normalized
+		}
 		data, err = json.MarshalIndent(p.config, "", "  ")
 		if err != nil {
 			return common.NewErrorf("Failed to generate XRAY configuration files: %v", err)
@@ -468,6 +471,13 @@ func (p *process) Start() (err error) {
 		}
 		cfg := &Config{}
 		if uErr := json.Unmarshal(data, cfg); uErr == nil {
+			if normalized, changed, normErr := NormalizeOutboundsJSON(cfg.OutboundConfigs); normErr == nil && changed {
+				cfg.OutboundConfigs = normalized
+				if reencoded, mErr := json.MarshalIndent(cfg, "", "  "); mErr == nil {
+					data = reencoded
+					_ = os.WriteFile(configPath, data, fs.ModePerm)
+				}
+			}
 			p.config = cfg
 		}
 	}

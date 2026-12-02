@@ -21,6 +21,9 @@ func (s *XraySettingService) SaveXraySetting(newXraySettings string) error {
 	if err != nil {
 		return common.NewError("xray template config invalid:", err)
 	}
+	if normalizedOutbounds, nErr := normalizeLegacyOutbounds(xrayConfig.OutboundConfigs); nErr == nil {
+		xrayConfig.OutboundConfigs = normalizedOutbounds
+	}
 	return s.ensureLocalLogFile(xrayConfig, true)
 }
 

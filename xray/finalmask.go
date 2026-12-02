@@ -1,6 +1,11 @@
 package xray
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+
+	"x-ui/internal/util/json_util"
+)
 
 // Xray-core v26.9.30 dropped "finalmask.quicParams.udpHop" in favour of a
 // client-only "udphop" UDP mask. The panel still keeps the port range in the
@@ -250,5 +255,165 @@ func StripFilterMasks(stream map[string]any) bool {
 		delete(stream, "finalmask")
 	}
 	return changed
+}
+
+func ensureFinalMaskMap(outbound map[string]any) map[string]any {
+	streamSettings, _ := outbound["streamSettings"].(map[string]any)
+	if streamSettings == nil {
+		streamSettings = map[string]any{}
+		outbound["streamSettings"] = streamSettings
+	}
+	finalmask, _ := streamSettings["finalmask"].(map[string]any)
+	if finalmask == nil {
+		finalmask = map[string]any{}
+		streamSettings["finalmask"] = finalmask
+	}
+	return finalmask
+}
+
+// NormalizeFreedomLegacyMasks migrates deprecated Freedom outbound settings
+// ("noises" and "fragment") to streamSettings.finalmask.udp ("noise") and
+// streamSettings.finalmask.tcp ("fragment"), removing the legacy settings keys.
+func NormalizeFreedomLegacyMasks(outbound map[string]any) bool {
+	if outbound == nil {
+		return false
+	}
+	proto, _ := outbound["protocol"].(string)
+	if !strings.EqualFold(proto, "freedom") {
+		return false
+	}
+	settings, ok := outbound["settings"].(map[string]any)
+	if !ok || settings == nil {
+		return false
+	}
+
+	changed := false
+	if noises, hasNoises := settings["noises"]; hasNoises {
+		delete(settings, "noises")
+		changed = true
+
+		if nList, ok := noises.([]any); ok && len(nList) > 0 {
+			maskItems := make([]any, 0, len(nList))
+			for _, item := range nList {
+				m, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				noiseItem := map[string]any{}
+				t, _ := m["type"].(string)
+				pkt, _ := m["packet"].(string)
+				delay, _ := m["delay"].(string)
+				randStr, _ := m["rand"].(string)
+				randRange, _ := m["randRange"].(string)
+				if delay != "" {
+					noiseItem["delay"] = delay
+				}
+				if strings.EqualFold(t, "rand") {
+					if pkt != "" {
+						noiseItem["rand"] = pkt
+					} else if randStr != "" {
+						noiseItem["rand"] = randStr
+					}
+					if randRange != "" {
+						noiseItem["randRange"] = randRange
+					}
+				} else if t != "" {
+					noiseItem["type"] = t
+					if pkt != "" {
+						noiseItem["packet"] = pkt
+					}
+					if randStr != "" {
+						noiseItem["rand"] = randStr
+					}
+					if randRange != "" {
+						noiseItem["randRange"] = randRange
+					}
+				} else {
+					if pkt != "" {
+						noiseItem["packet"] = pkt
+					}
+					if randStr != "" {
+						noiseItem["rand"] = randStr
+					}
+					if randRange != "" {
+						noiseItem["randRange"] = randRange
+					}
+				}
+				if len(noiseItem) > 0 {
+					maskItems = append(maskItems, noiseItem)
+				}
+			}
+			if len(maskItems) > 0 {
+				finalmask := ensureFinalMaskMap(outbound)
+				udp, _ := finalmask["udp"].([]any)
+				udp = append(udp, map[string]any{
+					"type": "noise",
+					"settings": map[string]any{
+						"noise": maskItems,
+					},
+				})
+				finalmask["udp"] = udp
+			}
+		}
+	}
+
+	if fragment, hasFragment := settings["fragment"]; hasFragment {
+		delete(settings, "fragment")
+		changed = true
+
+		if fMap, ok := fragment.(map[string]any); ok && len(fMap) > 0 {
+			fragSettings := map[string]any{}
+			if packets, ok := fMap["packets"].(string); ok && packets != "" {
+				fragSettings["packets"] = packets
+			}
+			if length, ok := fMap["length"].(string); ok && length != "" {
+				fragSettings["length"] = length
+			}
+			if delay, ok := fMap["delay"].(string); ok && delay != "" {
+				fragSettings["delay"] = delay
+			} else if interval, ok := fMap["interval"].(string); ok && interval != "" {
+				fragSettings["delay"] = interval
+			}
+			if maxSplit, ok := fMap["maxSplit"].(string); ok && maxSplit != "" {
+				fragSettings["maxSplit"] = maxSplit
+			}
+			if len(fragSettings) > 0 {
+				finalmask := ensureFinalMaskMap(outbound)
+				tcp, _ := finalmask["tcp"].([]any)
+				tcp = append(tcp, map[string]any{
+					"type":     "fragment",
+					"settings": fragSettings,
+				})
+				finalmask["tcp"] = tcp
+			}
+		}
+	}
+
+	return changed
+}
+
+// NormalizeOutboundsJSON normalizes legacy outbound fields across a raw JSON outbounds array.
+func NormalizeOutboundsJSON(raw json_util.RawMessage) (json_util.RawMessage, bool, error) {
+	if len(raw) == 0 {
+		return raw, false, nil
+	}
+	var outbounds []map[string]any
+	if err := json.Unmarshal(raw, &outbounds); err != nil {
+		return nil, false, err
+	}
+	changed := false
+	for _, outbound := range outbounds {
+		if NormalizeFreedomLegacyMasks(outbound) {
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	res, err := json.Marshal(outbounds)
+	if err != nil {
+		return nil, false, err
+	}
+	return json_util.RawMessage(res), true, nil
 }
 

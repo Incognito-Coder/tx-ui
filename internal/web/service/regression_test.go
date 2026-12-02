@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -253,5 +254,61 @@ func TestParseKeyPairOutputAndGetXrayLogsBounds(t *testing.T) {
 	entries := svc.GetXrayLogs("-5", "true", "true", "true", "", nil, nil)
 	if entries != nil {
 		t.Fatalf("expected nil entries without panic for negative count, got len=%d", len(entries))
+	}
+}
+
+func TestXraySettingSaveAndOutboundTestNormalizeFreedomMasks(t *testing.T) {
+	initServiceTestDB(t)
+
+	legacyTemplate := `{
+		"log": {"loglevel": "warning"},
+		"outbounds": [
+			{
+				"tag": "direct",
+				"protocol": "freedom",
+				"settings": {
+					"domainStrategy": "AsIs",
+					"noises": [{"type": "rand", "packet": "10-20", "delay": "10-16", "applyTo": "ip"}],
+					"fragment": {"packets": "tlshello", "length": "100-200", "interval": "10-20"}
+				}
+			}
+		]
+	}`
+
+	xs := &XraySettingService{}
+	if err := xs.SaveXraySetting(legacyTemplate); err != nil {
+		t.Fatalf("SaveXraySetting failed: %v", err)
+	}
+
+	saved, err := xs.SettingService.GetXrayConfigTemplate()
+	if err != nil {
+		t.Fatalf("GetXrayConfigTemplate failed: %v", err)
+	}
+	if strings.Contains(saved, `"noises"`) || strings.Contains(saved, `"fragment":{"`) {
+		t.Fatalf("expected saved xrayTemplateConfig to migrate noises/fragment, got: %s", saved)
+	}
+	if !strings.Contains(saved, `"finalmask"`) || !strings.Contains(saved, `"noise"`) {
+		t.Fatalf("expected finalmask in saved xrayTemplateConfig, got: %s", saved)
+	}
+
+	osvc := &OutboundService{}
+	allOutbounds := []any{
+		map[string]any{
+			"tag":      "direct",
+			"protocol": "freedom",
+			"settings": map[string]any{
+				"noises": []any{
+					map[string]any{"type": "rand", "packet": "10-20", "delay": "10-16"},
+				},
+			},
+		},
+	}
+	testCfg := osvc.createTestConfig("direct", allOutbounds, 10809)
+	rawOut, _ := json.Marshal(testCfg.OutboundConfigs)
+	if strings.Contains(string(rawOut), `"noises"`) {
+		t.Fatalf("createTestConfig left deprecated settings.noises: %s", string(rawOut))
+	}
+	if !strings.Contains(string(rawOut), `"finalmask"`) {
+		t.Fatalf("createTestConfig did not migrate noises to finalmask: %s", string(rawOut))
 	}
 }

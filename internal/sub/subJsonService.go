@@ -46,23 +46,38 @@ func NewSubJsonService(fragment string, noises string, mux string, rules string,
 	if fragment != "" || noises != "" {
 		fragmentOrNoises = true
 		defaultOutboundsSettings := map[string]interface{}{
-			"domainStrategy": "UseIP",
-			"redirect":       "",
+			"redirect": "",
 		}
 
 		if fragment != "" {
-			defaultOutboundsSettings["fragment"] = json_util.RawMessage(fragment)
+			var fragVal interface{}
+			if err := json.Unmarshal([]byte(fragment), &fragVal); err == nil {
+				defaultOutboundsSettings["fragment"] = fragVal
+			} else {
+				defaultOutboundsSettings["fragment"] = json_util.RawMessage(fragment)
+			}
 		}
 
 		if noises != "" {
-			defaultOutboundsSettings["noises"] = json_util.RawMessage(noises)
+			var noiseVal interface{}
+			if err := json.Unmarshal([]byte(noises), &noiseVal); err == nil {
+				defaultOutboundsSettings["noises"] = noiseVal
+			} else {
+				defaultOutboundsSettings["noises"] = json_util.RawMessage(noises)
+			}
 		}
 
 		defaultDirectOutbound := map[string]interface{}{
 			"protocol": "freedom",
 			"settings": defaultOutboundsSettings,
-			"tag":      "direct_out",
+			"streamSettings": map[string]interface{}{
+				"sockopt": map[string]interface{}{
+					"domainStrategy": "UseIP",
+				},
+			},
+			"tag": "direct_out",
 		}
+		xray.NormalizeFreedomLegacyMasks(defaultDirectOutbound)
 		jsonBytes, _ := json.MarshalIndent(defaultDirectOutbound, "", "  ")
 		defaultOutbounds = append(defaultOutbounds, jsonBytes)
 	}

@@ -286,6 +286,10 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 		processedOutbounds[i] = outbound
 	}
 	outboundsJSON, _ := json.Marshal(processedOutbounds)
+	normalizedOutbounds, normErr := normalizeLegacyOutbounds(json_util.RawMessage(outboundsJSON))
+	if normErr != nil {
+		normalizedOutbounds = json_util.RawMessage(string(outboundsJSON))
+	}
 
 	// Create routing rule to route all traffic through test outbound
 	routingRules := []map[string]any{
@@ -316,7 +320,7 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 		InboundConfigs: []xray.InboundConfig{
 			testInbound,
 		},
-		OutboundConfigs: json_util.RawMessage(string(outboundsJSON)),
+		OutboundConfigs: normalizedOutbounds,
 		RouterConfig:    json_util.RawMessage(string(routingJSON)),
 		Policy:          json_util.RawMessage(`{}`),
 		Stats:           json_util.RawMessage(`{}`),
