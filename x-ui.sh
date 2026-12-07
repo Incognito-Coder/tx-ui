@@ -1447,7 +1447,7 @@ delete_ports() {
 
 update_geo() {
     printf '%b\n' "${green}\t1.${plain} Loyalsoldier (geoip.dat, geosite.dat)"
-    printf '%b\n' "${green}\t2.${plain} chocolate4u (geoip_IR.dat, geosite_IR.dat)"
+    printf '%b\n' "${green}\t2.${plain} FDeghy (geoip_IR.dat, geosite_IR.dat)"
     printf '%b\n' "${green}\t3.${plain} runetfreedom (geoip_RU.dat, geosite_RU.dat)"
     printf '%b\n' "${green}\t0.${plain} Back to Main Menu"
     prompt_read "Choose an option: " choice ""
@@ -1479,9 +1479,9 @@ update_geo() {
     2)
         svc_do_stop
         rm -f geoip_IR.dat geosite_IR.dat
-        download_file "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat" "geoip_IR.dat"
-        download_file "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat" "geosite_IR.dat"
-        geo_ir_tag=$(fetch_text "https://api.github.com/repos/chocolate4u/Iran-v2ray-rules/releases/latest" \
+        download_file "https://github.com/FDeghy/Iran-v2ray-rules/releases/latest/download/geoip.dat" "geoip_IR.dat"
+        download_file "https://github.com/FDeghy/Iran-v2ray-rules/releases/latest/download/geosite.dat" "geosite_IR.dat"
+        geo_ir_tag=$(fetch_text "https://api.github.com/repos/FDeghy/Iran-v2ray-rules/releases/latest" \
             | grep '"tag_name":' \
             | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | head -n 1)
         if [ -n "$geo_ir_tag" ] && [ "$geo_ir_tag" != "latest" ]; then
@@ -1491,7 +1491,7 @@ update_geo() {
             echo "$geo_ir_tag" > /etc/x-ui/geoip_IR.dat.version
             echo "$geo_ir_tag" > /etc/x-ui/geosite_IR.dat.version
         fi
-        printf '%b\n' "${green}chocolate4u datasets have been updated successfully!${plain}"
+        printf '%b\n' "${green}FDeghy datasets have been updated successfully!${plain}"
         restart
         ;;
     3)

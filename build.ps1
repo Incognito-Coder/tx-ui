@@ -681,8 +681,8 @@ foreach ($targetKey in $ResolvedTargets) {
             $geoUrls = @{
                 "geoip.dat"      = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
                 "geosite.dat"    = "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
-                "geoip_IR.dat"   = "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geoip.dat"
-                "geosite_IR.dat" = "https://github.com/chocolate4u/Iran-v2ray-rules/releases/latest/download/geosite.dat"
+                "geoip_IR.dat"   = "https://github.com/FDeghy/Iran-v2ray-rules/releases/latest/download/geoip.dat"
+                "geosite_IR.dat" = "https://github.com/FDeghy/Iran-v2ray-rules/releases/latest/download/geosite.dat"
                 "geoip_RU.dat"   = "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geoip.dat"
                 "geosite_RU.dat" = "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/geosite.dat"
             }
