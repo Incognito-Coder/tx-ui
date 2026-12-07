@@ -5,6 +5,23 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 🐛 Bug Fixes & Improvements
+- **Iran Geodata Rules Source (`x-ui.sh`, `build.sh`, `build.ps1`, `DockerInit.sh`, `.github/workflows/release.yml`, `README*.md`)**:
+  - Switched `geoip_IR.dat` and `geosite_IR.dat` download URLs, GitHub release API checks, `update_geo` CLI labels, and localized README acknowledgments from `chocolate4u/Iran-v2ray-rules` to [`FDeghy/Iran-v2ray-rules`](https://github.com/FDeghy/Iran-v2ray-rules).
+
+### 🔧 Dependencies
+- Updated Go modules in `go.mod` / `go.sum`:
+  - `github.com/mymmrac/telego`: `v1.12.1` → `v1.14.0`
+  - `github.com/shirou/gopsutil/v4`: `v4.26.10` → `v4.26.11`
+  - `github.com/valyala/fasthttp`: `v1.80.0` → `v1.81.0`
+  - `golang.org/x/crypto`: `v0.59.0` → `v0.60.0`
+  - `modernc.org/sqlite`: `v1.62.0` → `v1.64.0`
+  - `github.com/jackc/pgx/v5`: `v5.10.0` → `v5.13.0` (`github.com/jackc/puddle/v2`: `v2.2.2` → `v2.2.3`)
+  - `github.com/mattn/go-sqlite3`: `v1.14.52` → `v1.14.53`
+  - `github.com/bytedance/sonic`: `v1.15.4` → `v1.15.5`, `github.com/go-playground/validator/v10`: `v10.30.5` → `v10.30.6`, `github.com/klauspost/compress`: `v1.20.4` → `v1.20.5`, and `github.com/ebitengine/purego`: `v0.11.2` → `v0.11.3` (pruned unused `github.com/grbit/go-json`)
+
 ## [v1.0.0] - 2026-12-02
 
 ### 🐛 Bug Fixes & Improvements
