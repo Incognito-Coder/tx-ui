@@ -5,26 +5,11 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.0.0] - 2026-12-07
 
 ### 🐛 Bug Fixes & Improvements
 - **Iran Geodata Rules Source (`x-ui.sh`, `build.sh`, `build.ps1`, `DockerInit.sh`, `.github/workflows/release.yml`, `README*.md`)**:
   - Switched `geoip_IR.dat` and `geosite_IR.dat` download URLs, GitHub release API checks, `update_geo` CLI labels, and localized README acknowledgments from `chocolate4u/Iran-v2ray-rules` to [`FDeghy/Iran-v2ray-rules`](https://github.com/FDeghy/Iran-v2ray-rules).
-
-### 🔧 Dependencies
-- Updated Go modules in `go.mod` / `go.sum`:
-  - `github.com/mymmrac/telego`: `v1.12.1` → `v1.14.0`
-  - `github.com/shirou/gopsutil/v4`: `v4.26.10` → `v4.26.11`
-  - `github.com/valyala/fasthttp`: `v1.80.0` → `v1.81.0`
-  - `golang.org/x/crypto`: `v0.59.0` → `v0.60.0`
-  - `modernc.org/sqlite`: `v1.62.0` → `v1.64.0`
-  - `github.com/jackc/pgx/v5`: `v5.10.0` → `v5.13.0` (`github.com/jackc/puddle/v2`: `v2.2.2` → `v2.2.3`)
-  - `github.com/mattn/go-sqlite3`: `v1.14.52` → `v1.14.53`
-  - `github.com/bytedance/sonic`: `v1.15.4` → `v1.15.5`, `github.com/go-playground/validator/v10`: `v10.30.5` → `v10.30.6`, `github.com/klauspost/compress`: `v1.20.4` → `v1.20.5`, and `github.com/ebitengine/purego`: `v0.11.2` → `v0.11.3` (pruned unused `github.com/grbit/go-json`)
-
-## [v1.0.0] - 2026-12-02
-
-### 🐛 Bug Fixes & Improvements
 - **Installer & Shell CLI Update Reliability (`install.sh`, `x-ui.sh`)**:
   - Defined missing `LOGW`, `ui_box_top`, `ui_box_line`, `ui_kv_item`, `ui_box_bottom`, and `cyan`/`white` colors in `install.sh` so installer summaries render cleanly on `/bin/sh`.
   - Replaced in-place overwrites of `/usr/bin/x-ui` in `install.sh`, `update_menu()`, and `update_shell()` with atomic temp-file staging (`mv -f`) and interactive `reload_or_show_menu` (`exec /usr/bin/x-ui`), preventing running `/bin/sh` (`dash`) scripts from hitting offset/syntax errors during self-upgrades.
@@ -71,6 +56,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UI Responsiveness & Polished Shell Scripts**:
   - **High-FPS UI Cleanup & Sidebar Page-Switch Effect (`panel.css`, `common_sider.html`, `index.html`)**: Removed GPU-heavy card/collapse/modal-mask `backdrop-filter: blur(...)`, broad `transition: all`, and hover `scale` transforms; added a subtle GPU-composited sidebar page-switch fade + top accent progress bar with `pageshow` bfcache restoration and `prefers-reduced-motion` support; replaced busy `while(true)` polling loops with visibility-aware cancellable `setTimeout` loops and deep Vue watchers; added debounced removable `resize` listeners.
   - **Unified Go & Polished Shell CLI (`main.go`, `cmd/`, `x-ui.sh`, `install.sh`, `build.sh`)**: Consolidated legacy flag handling through `cmd.NormalizeCLIArgs` + `cmd.Execute()`, ensured DB initialization in setting commands, cached `detect_init_system`/`detect_libc` in shell scripts, coalesced redundant `setting -show true` invocations, replaced unsafe env sourcing with `awk`-based key readers, and standardized uniform box-drawing UI helpers and logging across `x-ui.sh`, `install.sh`, and `build.sh`.
+
+### 🔧 Dependencies
+- Updated Go modules in `go.mod` / `go.sum`:
+  - `github.com/mymmrac/telego`: `v1.12.1` → `v1.14.0`
+  - `github.com/shirou/gopsutil/v4`: `v4.26.10` → `v4.26.11`
+  - `github.com/valyala/fasthttp`: `v1.80.0` → `v1.81.0`
+  - `golang.org/x/crypto`: `v0.59.0` → `v0.60.0`
+  - `modernc.org/sqlite`: `v1.62.0` → `v1.64.0`
+  - `github.com/jackc/pgx/v5`: `v5.10.0` → `v5.13.0` (`github.com/jackc/puddle/v2`: `v2.2.2` → `v2.2.3`)
+  - `github.com/mattn/go-sqlite3`: `v1.14.52` → `v1.14.53`
+  - `github.com/bytedance/sonic`: `v1.15.4` → `v1.15.5`, `github.com/go-playground/validator/v10`: `v10.30.5` → `v10.30.6`, `github.com/klauspost/compress`: `v1.20.4` → `v1.20.5`, and `github.com/ebitengine/purego`: `v0.11.2` → `v0.11.3` (pruned unused `github.com/grbit/go-json`)
 
 ## [v0.9.9] - 2026-11-29
 
