@@ -3,6 +3,7 @@ package controller
 import (
 	"net"
 	"net/http"
+	stdpath "path"
 	"strings"
 
 	"x-ui/config"
@@ -128,7 +129,9 @@ func htmlStatus(c *gin.Context, status int, name string, title string, data gin.
 		data = gin.H{}
 	}
 	data["title"] = title
-	data["user"] = session.GetLoginUser(c)
+	if _, exists := data["user"]; !exists {
+		data["user"] = session.GetLoginUser(c)
+	}
 	host := c.GetHeader("X-Forwarded-Host")
 	if host == "" {
 		host = c.GetHeader("X-Real-IP")
@@ -142,7 +145,9 @@ func htmlStatus(c *gin.Context, status int, name string, title string, data gin.
 	}
 	data["host"] = host
 	data["request_uri"] = c.Request.URL.Path
-	data["base_path"] = c.GetString("base_path")
+	if _, exists := data["base_path"]; !exists {
+		data["base_path"] = c.GetString("base_path")
+	}
 	c.HTML(status, name, getContext(data))
 }
 
@@ -162,17 +167,38 @@ func render403(c *gin.Context, reasonKey string) {
 	c.Abort()
 }
 
+func isPathWithinBasePath(reqPath string, basePath string) bool {
+	if basePath == "" || basePath == "/" {
+		return true
+	}
+	if !strings.HasSuffix(basePath, "/") {
+		basePath += "/"
+	}
+	cleaned := stdpath.Clean(reqPath)
+	if !strings.HasSuffix(cleaned, "/") {
+		cleaned += "/"
+	}
+	return strings.HasPrefix(cleaned, basePath)
+}
+
 func Render404(c *gin.Context) {
 	basePath := c.GetString("base_path")
-	path := c.Request.URL.Path
+	reqPath := c.Request.URL.Path
 	if isAjax(c) || strings.Contains(c.GetHeader("Accept"), "application/json") ||
-		(basePath != "" && (strings.HasPrefix(path, basePath+"api/") || strings.HasPrefix(path, basePath+"server/"))) ||
-		strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/server/") {
+		(basePath != "" && (strings.HasPrefix(reqPath, basePath+"api/") || strings.HasPrefix(reqPath, basePath+"server/"))) ||
+		strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/server/") {
 		pureJsonMsg(c, http.StatusNotFound, false, I18nWeb(c, "pages.notFound.title"))
 		c.Abort()
 		return
 	}
-	htmlStatus(c, http.StatusNotFound, "404.html", "pages.notFound.title", gin.H{})
+	data := gin.H{}
+	if !isPathWithinBasePath(reqPath, basePath) || session.GetLoginUser(c) == nil {
+		// Omit user session and base_path so unauthenticated or out-of-basePath
+		// 404 responses never reveal the panel address or render navigation links.
+		data["user"] = (*model.User)(nil)
+		data["base_path"] = ""
+	}
+	htmlStatus(c, http.StatusNotFound, "404.html", "pages.notFound.title", data)
 	c.Abort()
 }
 

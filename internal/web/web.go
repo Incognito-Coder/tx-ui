@@ -338,12 +338,6 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		c.Data(http.StatusOK, "image/x-icon", content)
 	})
 
-	if basePath != "/" {
-		engine.GET("/favicon.ico", func(c *gin.Context) {
-			c.Redirect(http.StatusTemporaryRedirect, basePath+"favicon.ico")
-		})
-	}
-
 	s.index = controller.NewIndexController(g)
 	s.server = controller.NewServerController(g)
 	s.panel = controller.NewXUIController(g)

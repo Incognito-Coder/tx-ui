@@ -1,3 +1,4 @@
+{{if .user}}
 <!DOCTYPE html>
 <html lang="en">
 {{ template "head" . }}
@@ -44,9 +45,7 @@
 </style>
 <body>
 <a-layout id="app" v-cloak :class="themeSwitcher.currentTheme">
-    {{if .user}}
-        {{ template "commonSider" . }}
-    {{end}}
+    {{ template "commonSider" . }}
     <a-layout id="content-layout">
         <a-layout-content>
             <div class="error-container">
@@ -59,24 +58,15 @@
                         {{ i18n "pages.notFound.desc" }}
                     </div>
                     <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
-                        {{if .user}}
-                            <a-button type="primary" icon="cloud" href="{{ .base_path }}panel/inbounds">
-                                {{ i18n "pages.notFound.backToInbounds" }}
-                            </a-button>
-                            <a-button type="default" icon="rollback" onclick="window.history.length > 1 ? window.history.back() : location.href = '{{ .base_path }}panel/inbounds'">
-                                {{ i18n "pages.notFound.back" }}
-                            </a-button>
-                            <a-button type="default" icon="logout" href="{{ .base_path }}logout">
-                                {{ i18n "pages.notFound.logout" }}
-                            </a-button>
-                        {{else}}
-                            <a-button type="primary" icon="home" href="{{ .base_path }}">
-                                {{ i18n "pages.notFound.backHome" }}
-                            </a-button>
-                            <a-button type="default" icon="rollback" onclick="window.history.length > 1 ? window.history.back() : location.href = '{{ .base_path }}'">
-                                {{ i18n "pages.notFound.back" }}
-                            </a-button>
-                        {{end}}
+                        <a-button type="primary" icon="cloud" href="{{ .base_path }}panel/inbounds">
+                            {{ i18n "pages.notFound.backToInbounds" }}
+                        </a-button>
+                        <a-button type="default" icon="rollback" onclick="window.history.length > 1 ? window.history.back() : location.href = '{{ .base_path }}panel/inbounds'">
+                            {{ i18n "pages.notFound.back" }}
+                        </a-button>
+                        <a-button type="default" icon="logout" href="{{ .base_path }}logout">
+                            {{ i18n "pages.notFound.logout" }}
+                        </a-button>
                     </div>
                 </div>
             </div>
@@ -97,3 +87,89 @@
 </script>
 </body>
 </html>
+{{else}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ i18n "pages.notFound.title" }}</title>
+    <style>
+        :root {
+            --bg-color: #f5f7fa;
+            --surface-color: #ffffff;
+            --border-color: #e5e7eb;
+            --text-color: #111827;
+            --text-muted: #6b7280;
+            --shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg-color: #0a1222;
+                --surface-color: #151f31;
+                --border-color: #2c3950;
+                --text-color: rgba(255, 255, 255, 0.88);
+                --text-muted: rgba(255, 255, 255, 0.55);
+                --shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
+            }
+        }
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background: var(--bg-color);
+            color: var(--text-color);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+        }
+        .error-card {
+            background: var(--surface-color);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 48px 36px;
+            text-align: center;
+            max-width: 540px;
+            width: 100%;
+            box-shadow: var(--shadow);
+        }
+        .error-icon {
+            color: #faad14;
+            margin-bottom: 20px;
+            display: flex;
+            justify-content: center;
+        }
+        .error-code {
+            font-size: 28px;
+            font-weight: 800;
+            margin-bottom: 8px;
+            color: var(--text-color);
+        }
+        .error-message {
+            font-size: 14px;
+            color: var(--text-muted);
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+<div class="error-card">
+    <div class="error-icon" aria-hidden="true">
+        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+        </svg>
+    </div>
+    <div class="error-code">{{ i18n "pages.notFound.title" }}</div>
+    <div class="error-message">
+        {{ i18n "pages.notFound.desc" }}
+    </div>
+</div>
+</body>
+</html>
+{{end}}
