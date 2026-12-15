@@ -270,18 +270,6 @@ html[data-theme="ultra-dark"] #sider {
     line-height: 1;
 }
 
-#sider.ant-layout-sider-collapsed .ant-menu-item-selected {
-    border-radius: 12px !important;
-    background: linear-gradient(135deg, var(--ui-primary) 0%, #2563eb 100%) !important;
-    box-shadow: 0 4px 14px -1px rgba(37, 99, 235, 0.45) !important;
-}
-
-#sider.ant-layout-sider-collapsed .ant-menu-item-selected:hover {
-    border-radius: 12px !important;
-    background: linear-gradient(135deg, var(--ui-primary-hover, var(--ui-primary)) 0%, #1d4ed8 100%) !important;
-    box-shadow: 0 6px 18px -1px rgba(37, 99, 235, 0.55) !important;
-}
-
 #sider.ant-layout-sider-collapsed .panel-theme-control {
     padding-top: 6px;
 }
@@ -425,16 +413,6 @@ html[data-theme="ultra-dark"] #sider {
     transform: scale(1.1);
 }
 
-/* Selected state with vibrant gradient & subtle ambient glow */
-#sider .ant-menu-item-selected,
-#sider-drawer .ant-menu-item-selected {
-    color: #ffffff !important;
-    font-weight: 650;
-    background: linear-gradient(135deg, var(--ui-primary) 0%, #2563eb 100%) !important;
-    box-shadow: 0 4px 14px -1px rgba(37, 99, 235, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
-    transform: none !important;
-}
-
 #sider .ant-menu-item-selected a,
 #sider .ant-menu-item-selected span,
 #sider .ant-menu-item-selected b,
@@ -463,16 +441,6 @@ html[data-theme="ultra-dark"] #sider {
 #sider .ant-menu-item-selected::after,
 #sider-drawer .ant-menu-item-selected::after {
     display: none;
-}
-
-/* Hover state on CURRENT SELECTED side menu item */
-#sider .ant-menu-item-selected:hover,
-#sider-drawer .ant-menu-item-selected:hover,
-#sider:not(.ant-layout-sider-collapsed) .ant-menu-item-selected:hover {
-    background: linear-gradient(135deg, var(--ui-primary-hover, var(--ui-primary)) 0%, #1d4ed8 100%) !important;
-    box-shadow: 0 6px 18px -1px rgba(37, 99, 235, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.3) !important;
-    color: #ffffff !important;
-    transform: none !important;
 }
 
 #sider .ant-menu-item-selected:hover a,
