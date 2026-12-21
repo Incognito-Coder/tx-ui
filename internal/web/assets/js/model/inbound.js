@@ -2276,6 +2276,21 @@ class Inbound extends XrayCommonClass {
         return [Protocols.VMESS, Protocols.VLESS, Protocols.TROJAN, Protocols.SHADOWSOCKS, Protocols.HYSTERIA, Protocols.MASQUE].includes(this.protocol);
     }
 
+    canEnableUdpMask() {
+        return this.protocol === Protocols.WIREGUARD;
+    }
+
+    streamToJson() {
+        if (this.canEnableStream() || (this.canEnableExternalProxy() && this.stream?.externalProxy?.length > 0)) {
+            return this.stream.toJson();
+        }
+        const sockopt = this.stream?.sockopt?.toJson();
+        const finalmask = this.canEnableUdpMask() && this.stream?.hasFinalMask
+            ? this.stream.finalmask.toJson()
+            : undefined;
+        return sockopt || finalmask ? { finalmask, sockopt } : undefined;
+    }
+
     canEnableExternalProxy() {
         return this.canEnableStream() || [Protocols.WIREGUARD, Protocols.AMNEZIAWG, Protocols.MTPROTO].includes(this.protocol);
     }
@@ -3181,10 +3196,7 @@ class Inbound extends XrayCommonClass {
     }
 
     toJson() {
-        let streamSettings;
-        if (this.canEnableStream() || this.stream?.sockopt || (this.canEnableExternalProxy() && this.stream?.externalProxy?.length > 0)) {
-            streamSettings = this.stream.toJson();
-        }
+        const streamSettings = this.streamToJson();
         const settings = this.settings instanceof XrayCommonClass ? this.settings.toJson() : this.settings;
         if (this.protocol === Protocols.VLESS && !this.canEnableTlsFlow() && Array.isArray(settings?.clients)) {
             settings.clients.forEach(client => { if (client) client.flow = ''; });

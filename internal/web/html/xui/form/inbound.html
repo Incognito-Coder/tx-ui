@@ -167,6 +167,11 @@
     {{ template "form/streamSettings" }}
 </template>
 
+<template v-if="inbound.canEnableUdpMask()">
+    {{ template "form/streamFinalMask" }}
+    {{ template "form/streamSockopt" }}
+</template>
+
 <!-- external proxy -->
 <template v-if="inbound.canEnableExternalProxy()">
     {{ template "form/externalProxy" }}

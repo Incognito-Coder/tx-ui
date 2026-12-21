@@ -1,11 +1,11 @@
 {{ define "form/streamFinalMask" }}
 <a-form :colon="false" :label-col="{ md: {span:8} }"
-    v-if="inbound.protocol == Protocols.HYSTERIA || inbound.protocol == Protocols.MASQUE || ['kcp', 'tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'hysteria', 'masque', 'xdrive'].includes(inbound.stream.network)"
+    v-if="inbound.canEnableUdpMask() || inbound.protocol == Protocols.HYSTERIA || inbound.protocol == Protocols.MASQUE || ['kcp', 'tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'hysteria', 'masque', 'xdrive'].includes(inbound.stream.network)"
     :wrapper-col="{ md: {span:14} }">
     <a-divider :style="{ margin: '5px 0 0' }"></a-divider>
 
     <!-- TCP Masks (RAW, WS, HTTPUpgrade, gRPC, XHTTP, MASQUE, XDRIVE) -->
-    <template v-if="['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'masque', 'xdrive'].includes(inbound.stream.network)">
+    <template v-if="!inbound.canEnableUdpMask() && ['tcp', 'ws', 'grpc', 'httpupgrade', 'xhttp', 'masque', 'xdrive'].includes(inbound.stream.network)">
         <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.tcpMasks" }}'>
             <a-button icon="plus" type="primary" size="small"
                 @click="inbound.stream.addTcpMask('header-custom')"></a-button>
@@ -60,10 +60,10 @@
     </template>
 
     <!-- UDP Masks (RAW UDP, KCP, Hysteria, XHTTP H3, MASQUE, XDRIVE) -->
-    <template v-if="inbound.protocol == Protocols.HYSTERIA || inbound.protocol == Protocols.MASQUE || ['kcp', 'xhttp', 'masque', 'xdrive'].includes(inbound.stream.network)">
+    <template v-if="inbound.canEnableUdpMask() || inbound.protocol == Protocols.HYSTERIA || inbound.protocol == Protocols.MASQUE || ['kcp', 'xhttp', 'masque', 'xdrive'].includes(inbound.stream.network)">
         <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.udpMasks" }}'>
-            <a-button icon="plus" type="primary" size="small"
-                @click="inbound.stream.addUdpMask([Protocols.HYSTERIA, Protocols.MASQUE].includes(inbound.protocol) ? 'salamander' : 'mkcp-legacy')"></a-button>
+                <a-button icon="plus" type="primary" size="small"
+                    @click="inbound.stream.addUdpMask([Protocols.HYSTERIA, Protocols.MASQUE].includes(inbound.protocol) ? 'salamander' : 'mkcp-legacy')"></a-button>
         </a-form-item>
         <template
             v-if="inbound.stream.finalmask.udp && inbound.stream.finalmask.udp.length > 0">
@@ -134,7 +134,7 @@
     </template>
 
     <!-- QUIC Params (XHTTP H3, Hysteria, Masque) -->
-    <template v-if="inbound.protocol == Protocols.HYSTERIA || inbound.protocol == Protocols.MASQUE || ['xhttp', 'masque'].includes(inbound.stream.network)">
+    <template v-if="!inbound.canEnableUdpMask() && (inbound.protocol == Protocols.HYSTERIA || inbound.protocol == Protocols.MASQUE || ['xhttp', 'masque'].includes(inbound.stream.network))">
         <a-divider :style="{ margin: '5px 0 0' }"></a-divider>
         <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.quicParams" }}'>
             <a-switch v-model="inbound.stream.finalmask.quicParamsEnable"></a-switch>

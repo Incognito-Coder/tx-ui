@@ -1172,11 +1172,8 @@
                     protocol: inbound.protocol,
                     settings: inbound.settings.toString(),
                 };
-                if (inbound.canEnableStream() || inbound.stream?.sockopt || (inbound.canEnableExternalProxy() && inbound.stream?.externalProxy?.length > 0)) {
-                    data.streamSettings = inbound.stream.toString();
-                } else {
-                    data.streamSettings = '';
-                }
+                const streamSettings = inbound.streamToJson();
+                data.streamSettings = streamSettings ? JSON.stringify(streamSettings, null, 2) : '';
                 data.sniffing = inbound.sniffing.toString();
 
                 await this.submit('/panel/api/inbounds/add', data, inModal);
@@ -1197,11 +1194,8 @@
                     protocol: inbound.protocol,
                     settings: inbound.settings.toString(),
                 };
-                if (inbound.canEnableStream() || inbound.stream?.sockopt || (inbound.canEnableExternalProxy() && inbound.stream?.externalProxy?.length > 0)) {
-                    data.streamSettings = inbound.stream.toString();
-                } else {
-                    data.streamSettings = '';
-                }
+                const streamSettings = inbound.streamToJson();
+                data.streamSettings = streamSettings ? JSON.stringify(streamSettings, null, 2) : '';
                 data.sniffing = inbound.sniffing.toString();
 
                 await this.submit(`/panel/api/inbounds/update/${dbInbound.id}`, data, inModal);
