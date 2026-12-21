@@ -572,7 +572,7 @@ func RecordClientDevice(c *gin.Context, subId string) {
 			updates["device_model"] = info.Model
 		}
 		if info.HWID != "" && nc.DeviceHWID != info.HWID {
-			updates["device_hwid"] = info.HWID
+			updates["device_hw_id"] = info.HWID
 		}
 		if info.OS != "" && nc.LastOS != info.OS {
 			updates["last_os"] = info.OS

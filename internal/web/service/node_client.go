@@ -268,7 +268,7 @@ func (s *NodeClientService) ClearDevices(id int) error {
 	}
 	return db.Model(&nc).Updates(map[string]any{
 		"device_model":    "",
-		"device_hwid":     "",
+		"device_hw_id":    "",
 		"last_user_agent": "",
 		"last_client_app": "",
 		"last_os":         "",
