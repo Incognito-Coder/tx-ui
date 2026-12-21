@@ -400,6 +400,9 @@ func normalizeLegacyOutbounds(raw json_util.RawMessage) (json_util.RawMessage, e
 	}
 	changed := false
 	for _, outbound := range outbounds {
+		if xray.NormalizeFreedomStrategy(outbound) {
+			changed = true
+		}
 		protocol, _ := outbound["protocol"].(string)
 		if protocol == "vmess" {
 			settings, _ := outbound["settings"].(map[string]interface{})

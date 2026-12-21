@@ -427,6 +427,54 @@ func NormalizeFreedomLegacyMasks(outbound map[string]any) bool {
 	return changed
 }
 
+// NormalizeFreedomStrategy moves the deprecated freedom/domainStrategy and
+// outbound/targetStrategy values into the socket options Xray-core reads.
+func NormalizeFreedomStrategy(outbound map[string]any) bool {
+	if outbound == nil {
+		return false
+	}
+	protocol, _ := outbound["protocol"].(string)
+	if !strings.EqualFold(protocol, "freedom") {
+		return false
+	}
+	settings, _ := outbound["settings"].(map[string]any)
+	strategy, _ := outbound["targetStrategy"].(string)
+	if strategy == "" || strategy == "AsIs" {
+		strategy, _ = settings["domainStrategy"].(string)
+	}
+	changed := false
+	if _, ok := outbound["targetStrategy"]; ok {
+		delete(outbound, "targetStrategy")
+		changed = true
+	}
+	if settings != nil {
+		if _, ok := settings["domainStrategy"]; ok {
+			delete(settings, "domainStrategy")
+			changed = true
+		}
+	}
+	if strategy == "" || strategy == "AsIs" {
+		return changed
+	}
+	stream, _ := outbound["streamSettings"].(map[string]any)
+	if stream == nil {
+		stream = map[string]any{}
+		outbound["streamSettings"] = stream
+		changed = true
+	}
+	sockopt, _ := stream["sockopt"].(map[string]any)
+	if sockopt == nil {
+		sockopt = map[string]any{}
+		stream["sockopt"] = sockopt
+		changed = true
+	}
+	if _, exists := sockopt["domainStrategy"]; !exists {
+		sockopt["domainStrategy"] = strategy
+		changed = true
+	}
+	return changed
+}
+
 // NormalizeOutboundsJSON normalizes legacy outbound fields across a raw JSON outbounds array.
 func NormalizeOutboundsJSON(raw json_util.RawMessage) (json_util.RawMessage, bool, error) {
 	if len(raw) == 0 {
@@ -438,6 +486,9 @@ func NormalizeOutboundsJSON(raw json_util.RawMessage) (json_util.RawMessage, boo
 	}
 	changed := false
 	for _, outbound := range outbounds {
+		if NormalizeFreedomStrategy(outbound) {
+			changed = true
+		}
 		if NormalizeFreedomLegacyMasks(outbound) {
 			changed = true
 		}
@@ -451,4 +502,3 @@ func NormalizeOutboundsJSON(raw json_util.RawMessage) (json_util.RawMessage, boo
 	}
 	return json_util.RawMessage(res), true, nil
 }
-

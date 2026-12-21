@@ -1315,6 +1315,7 @@ class SockoptStreamSettings extends CommonClass {
         penetrate = false,
         addressPortStrategy = ADDRESS_PORT_STRATEGY.NONE,
         happyEyeballs = new SockoptStreamSettings.HappyEyeballs(),
+        domainStrategy = '',
     ) {
         super();
         this.dialerProxy = dialerProxy;
@@ -1325,6 +1326,7 @@ class SockoptStreamSettings extends CommonClass {
         this.penetrate = penetrate;
         this.addressPortStrategy = addressPortStrategy;
         this.happyEyeballs = happyEyeballs;
+        this.domainStrategy = domainStrategy;
 
     }
 
@@ -1339,6 +1341,7 @@ class SockoptStreamSettings extends CommonClass {
             json.penetrate,
             json.addressPortStrategy,
             SockoptStreamSettings.HappyEyeballs.fromJson(json.happyEyeballs),
+            json.domainStrategy || '',
         );
     }
 
@@ -1351,6 +1354,7 @@ class SockoptStreamSettings extends CommonClass {
             tcpMptcp: this.tcpMptcp,
             penetrate: this.penetrate,
             addressPortStrategy: this.addressPortStrategy,
+            domainStrategy: this.domainStrategy || undefined,
             happyEyeballs: this.happyEyeballs && this.happyEyeballs.enabled ? this.happyEyeballs.toJson() : undefined,
         };
     }
@@ -1581,6 +1585,17 @@ class Outbound extends CommonClass {
         return this._protocol;
     }
 
+    get freedomStrategy() {
+        return this.stream?.sockopt?.domainStrategy || 'AsIs';
+    }
+
+    set freedomStrategy(value) {
+        if (!this.stream) this.stream = new StreamSettings();
+        if (!this.stream.sockopt && value === 'AsIs') return;
+        if (!this.stream.sockopt) this.stream.sockopt = new SockoptStreamSettings();
+        this.stream.sockopt.domainStrategy = value === 'AsIs' ? '' : value;
+    }
+
     set protocol(protocol) {
         this._protocol = protocol;
         this.settings = Outbound.Settings.getSettings(protocol);
@@ -1589,6 +1604,13 @@ class Outbound extends CommonClass {
 
     static fromJson(json = {}) {
         const stream = StreamSettings.fromJson(json.streamSettings);
+        if (json.protocol === Protocols.Freedom) {
+            const strategy = [json.targetStrategy, json.settings?.domainStrategy].find(value => value && value !== 'AsIs');
+            if (strategy && !stream.sockopt?.domainStrategy) {
+                if (!stream.sockopt) stream.sockopt = new SockoptStreamSettings();
+                stream.sockopt.domainStrategy = strategy;
+            }
+        }
         if (json.protocol === Protocols.Freedom && json.settings) {
             if (Array.isArray(json.settings.noises) && json.settings.noises.length > 0) {
                 const migratedNoise = json.settings.noises
@@ -2314,7 +2336,6 @@ Outbound.FreedomSettings = class extends CommonClass {
 
     toJson() {
         return {
-            domainStrategy: ObjectUtil.isEmpty(this.domainStrategy) ? undefined : this.domainStrategy,
             redirect: ObjectUtil.isEmpty(this.redirect) ? undefined : this.redirect,
             finalRules: this.finalRules.length === 0 ? undefined : Outbound.FreedomSettings.FinalRule.toJsonArray(this.finalRules),
         };
@@ -2359,13 +2380,14 @@ Outbound.FreedomSettings.FinalRule = class extends CommonClass {
     }
 
     toJson() {
+        const block = this.action === 'block';
         return {
             action: this.action,
             network: this.network ? this.network.split(',').map(s => s.trim()).filter(Boolean) : undefined,
             port: ObjectUtil.isEmpty(this.port) ? undefined : this.port,
             ip: (this.ip && this.ip.length > 0) ? this.ip : undefined,
-            delay: ObjectUtil.isEmpty(this.delay) ? undefined : this.delay,
-            logLevel: ObjectUtil.isEmpty(this.logLevel) ? undefined : this.logLevel,
+            delay: block && !ObjectUtil.isEmpty(this.delay) ? this.delay : undefined,
+            logLevel: block && !ObjectUtil.isEmpty(this.logLevel) ? this.logLevel : undefined,
         };
     }
 };

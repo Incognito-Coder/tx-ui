@@ -2991,22 +2991,33 @@
                     if (!this.templateSettings) return "AsIs";
                     freedomOutbound = this.templateSettings.outbounds.find((o) => o.protocol === "freedom" && o.tag == "direct");
                     if (!freedomOutbound) return "AsIs";
-                    if (!freedomOutbound.settings || !freedomOutbound.settings.domainStrategy) return "AsIs";
-                    return freedomOutbound.settings.domainStrategy;
+                    return freedomOutbound.streamSettings?.sockopt?.domainStrategy || freedomOutbound.targetStrategy || freedomOutbound.settings?.domainStrategy || "AsIs";
                 },
                 set: function (newValue) {
                     newTemplateSettings = this.templateSettings;
                     freedomOutboundIndex = newTemplateSettings.outbounds.findIndex((o) => o.protocol === "freedom" && o.tag == "direct");
                     if (freedomOutboundIndex == -1) {
-                        newTemplateSettings.outbounds.push({
+                        const direct = {
                             protocol: "freedom",
                             tag: "direct",
-                            settings: {"domainStrategy": newValue}
-                        });
-                    } else if (!newTemplateSettings.outbounds[freedomOutboundIndex].settings) {
-                        newTemplateSettings.outbounds[freedomOutboundIndex].settings = {"domainStrategy": newValue};
+                            settings: {}
+                        };
+                        if (newValue && newValue !== 'AsIs') direct.streamSettings = {sockopt: {domainStrategy: newValue}};
+                        newTemplateSettings.outbounds.push(direct);
                     } else {
-                        newTemplateSettings.outbounds[freedomOutboundIndex].settings.domainStrategy = newValue;
+                        freedomOutbound = newTemplateSettings.outbounds[freedomOutboundIndex];
+                        freedomOutbound.settings = freedomOutbound.settings || {};
+                        delete freedomOutbound.settings.domainStrategy;
+                        delete freedomOutbound.targetStrategy;
+                        freedomOutbound.streamSettings = freedomOutbound.streamSettings || {};
+                        freedomOutbound.streamSettings.sockopt = freedomOutbound.streamSettings.sockopt || {};
+                        if (newValue && newValue !== 'AsIs') {
+                            freedomOutbound.streamSettings.sockopt.domainStrategy = newValue;
+                        } else {
+                            delete freedomOutbound.streamSettings.sockopt.domainStrategy;
+                            if (Object.keys(freedomOutbound.streamSettings.sockopt).length === 0) delete freedomOutbound.streamSettings.sockopt;
+                            if (Object.keys(freedomOutbound.streamSettings).length === 0) delete freedomOutbound.streamSettings;
+                        }
                     }
                     this.templateSettings = newTemplateSettings;
                 }

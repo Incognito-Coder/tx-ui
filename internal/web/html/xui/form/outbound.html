@@ -22,7 +22,7 @@
             <template v-if="outbound.protocol === Protocols.Freedom">
                 <a-form-item label='Strategy'>
                     <a-select :dropdown-class-name="themeSwitcher.currentTheme"
-                              v-model="outbound.settings.domainStrategy">
+                              v-model="outbound.freedomStrategy">
                         <a-select-option :value="s" v-for="s in OutboundDomainStrategies">[[ s ]]</a-select-option>
                     </a-select>
                 </a-form-item>
