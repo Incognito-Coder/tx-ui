@@ -1443,6 +1443,9 @@ func (s *SubService) genVmessLink(inbound *model.Inbound, email string, client m
 		if tcp, ok := stream["tcpSettings"].(map[string]interface{}); ok {
 			if header, ok := tcp["header"].(map[string]interface{}); ok {
 				typeStr, _ := header["type"].(string)
+				if typeStr == "" {
+					typeStr = "none"
+				}
 				obj["type"] = typeStr
 				if typeStr == "http" {
 					if request, ok := header["request"].(map[string]interface{}); ok {

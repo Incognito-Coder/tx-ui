@@ -1746,7 +1746,7 @@ class Outbound extends CommonClass {
         let network = json.net;
         if (network === 'tcp') {
             stream.tcp = new TcpStreamSettings(
-                json.type,
+                json.type || 'none',
                 json.host ?? '',
                 json.path ?? '');
         } else if (network === 'kcp') {
