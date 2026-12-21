@@ -2692,39 +2692,24 @@
                 let newTemplateSettings = this.templateSettings;
                 if (!newTemplateSettings) return;
                 const leastPings = this.balancersData.filter((b) => b.strategy == 'leastPing');
-                const leastLoads = this.balancersData.filter((b) =>
+                const others = this.balancersData.filter((b) =>
                     b.strategy === 'leastLoad' ||
                     b.strategy === 'roundRobin' ||
                     b.strategy === 'random'
                 );
-                if (leastPings.length > 0) {
-                    if (!newTemplateSettings.observatory)
-                        newTemplateSettings.observatory = ObjectUtil.clone(this.defaultObservatory);
-                    newTemplateSettings.observatory.subjectSelector = [];
-                    leastPings.forEach((b) => {
-                        if (Array.isArray(b.selector)) {
-                            b.selector.forEach((s) => {
-                                if (!newTemplateSettings.observatory.subjectSelector.includes(s))
-                                    newTemplateSettings.observatory.subjectSelector.push(s);
-                            });
-                        }
-                    });
-                } else {
+                const selectorsOf = balancers => [...new Set(balancers.flatMap(b => Array.isArray(b.selector) ? b.selector : []))];
+                if (others.length > 0) {
                     delete newTemplateSettings.observatory;
-                }
-                if (leastLoads.length > 0) {
                     if (!newTemplateSettings.burstObservatory)
                         newTemplateSettings.burstObservatory = ObjectUtil.clone(this.defaultBurstObservatory);
-                    newTemplateSettings.burstObservatory.subjectSelector = [];
-                    leastLoads.forEach((b) => {
-                        if (Array.isArray(b.selector)) {
-                            b.selector.forEach((s) => {
-                                if (!newTemplateSettings.burstObservatory.subjectSelector.includes(s))
-                                    newTemplateSettings.burstObservatory.subjectSelector.push(s);
-                            });
-                        }
-                    });
+                    newTemplateSettings.burstObservatory.subjectSelector = selectorsOf([...leastPings, ...others]);
+                } else if (leastPings.length > 0) {
+                    delete newTemplateSettings.burstObservatory;
+                    if (!newTemplateSettings.observatory)
+                        newTemplateSettings.observatory = ObjectUtil.clone(this.defaultObservatory);
+                    newTemplateSettings.observatory.subjectSelector = selectorsOf(leastPings);
                 } else {
+                    delete newTemplateSettings.observatory;
                     delete newTemplateSettings.burstObservatory;
                 }
                 this.templateSettings = newTemplateSettings;
