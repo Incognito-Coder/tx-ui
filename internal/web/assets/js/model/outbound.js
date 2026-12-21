@@ -42,9 +42,6 @@ const SSMethods = {
 };
 
 const TLS_CIPHER_OPTION = {
-    AES_128_GCM: "TLS_AES_128_GCM_SHA256",
-    AES_256_GCM: "TLS_AES_256_GCM_SHA384",
-    CHACHA20_POLY1305: "TLS_CHACHA20_POLY1305_SHA256",
     ECDHE_ECDSA_AES_128_GCM: "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
     ECDHE_ECDSA_AES_256_GCM: "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
     ECDHE_RSA_AES_128_GCM: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
@@ -1857,7 +1854,7 @@ class Outbound extends CommonClass {
                 break;
             case Protocols.Shadowsocks:
                 let method = userData.splice(0, 1)[0];
-                settings = new Outbound.ShadowsocksSettings(address, port, userData.join(":"), method, true);
+                settings = new Outbound.ShadowsocksSettings(address, port, userData.join(":"), method);
                 break;
             default:
                 return null;
@@ -1968,7 +1965,6 @@ class Outbound extends CommonClass {
             const mtu = parseInt(params.get('mtu')) || 1420;
             const reserved = params.get('reserved') || '';
             const keepAlive = parseInt(params.get('keepalive') || params.get('persistentkeepalive') || params.get('persistent_keepalive')) || 0;
-            const workers = parseInt(params.get('workers')) || 2;
             const domainStrategy = params.get('domainStrategy') || params.get('domain_strategy') || '';
 
             let allowedIPs = ['0.0.0.0/0', '::/0'];
@@ -1989,7 +1985,6 @@ class Outbound extends CommonClass {
                 mtu,
                 secretKey,
                 address ? address.split(',').map(s => s.trim()) : [''],
-                workers,
                 domainStrategy,
                 reserved,
                 [peer],
@@ -2100,7 +2095,6 @@ class Outbound extends CommonClass {
                 mtu,
                 secretKey,
                 address ? address.split(',').map(s => s.trim()) : [''],
-                2,
                 '',
                 reserved,
                 peerObjects,
@@ -2696,14 +2690,12 @@ Outbound.TrojanSettings = class extends CommonClass {
     }
 };
 Outbound.ShadowsocksSettings = class extends CommonClass {
-    constructor(address, port, password, method, uot, UoTVersion) {
+    constructor(address, port, password, method) {
         super();
         this.address = address;
         this.port = port;
         this.password = password;
         this.method = method;
-        this.uot = uot;
-        this.UoTVersion = UoTVersion;
     }
 
     static fromJson(json = {}) {
@@ -2714,8 +2706,6 @@ Outbound.ShadowsocksSettings = class extends CommonClass {
             servers[0].port,
             servers[0].password,
             servers[0].method,
-            servers[0].uot,
-            servers[0].UoTVersion,
         );
     }
 
@@ -2726,8 +2716,6 @@ Outbound.ShadowsocksSettings = class extends CommonClass {
                 port: this.port,
                 password: this.password,
                 method: this.method,
-                uot: this.uot,
-                UoTVersion: this.UoTVersion,
             }],
         };
     }
@@ -2805,7 +2793,6 @@ Outbound.WireguardSettings = class extends CommonClass {
         mtu = 1420,
         secretKey = '',
         address = [''],
-        workers = 2,
         domainStrategy = '',
         reserved = '',
         peers = [new Outbound.WireguardSettings.Peer()],
@@ -2816,7 +2803,6 @@ Outbound.WireguardSettings = class extends CommonClass {
         this.secretKey = secretKey;
         this.pubKey = secretKey.length > 0 ? Wireguard.generateKeypair(secretKey).publicKey : '';
         this.address = Array.isArray(address) ? address.join(',') : address;
-        this.workers = workers;
         this.domainStrategy = domainStrategy;
         this.reserved = Array.isArray(reserved) ? reserved.join(',') : reserved;
         this.peers = peers;
@@ -2828,7 +2814,6 @@ Outbound.WireguardSettings = class extends CommonClass {
             json.mtu,
             json.secretKey,
             json.address,
-            json.workers,
             json.domainStrategy,
             json.reserved,
             (json.peers || []).map(peer => Outbound.WireguardSettings.Peer.fromJson(peer)),
@@ -2849,7 +2834,6 @@ Outbound.WireguardSettings = class extends CommonClass {
             mtu: this.mtu ?? undefined,
             secretKey: this.secretKey,
             address: this.address ? this.address.split(",") : [],
-            workers: this.workers ?? undefined,
             reserved: this.reserved ? this.reserved.split(",").map(Number) : undefined,
             peers: Outbound.WireguardSettings.Peer.toJsonArray(this.peers),
             noKernelTun: this.noKernelTun,
