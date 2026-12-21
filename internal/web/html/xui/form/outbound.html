@@ -93,6 +93,37 @@
                 </a-form-item>
             </template>
 
+            <!-- loopback settings -->
+            <template v-if="outbound.protocol === Protocols.Loopback">
+                <a-form-item label='{{ i18n "pages.outbounds.inboundTag" }}'>
+                    <a-input v-model.trim="outbound.settings.inboundTag"></a-input>
+                </a-form-item>
+                <a-form-item label="Sniffing">
+                    <a-switch v-model="outbound.settings.sniffing.enabled"></a-switch>
+                </a-form-item>
+                <template v-if="outbound.settings.sniffing.enabled">
+                    <a-form-item :wrapper-col="{span:24}">
+                        <a-checkbox-group v-model="outbound.settings.sniffing.destOverride">
+                            <a-checkbox v-for="key,value in SNIFFING_OPTION" :value="key">[[ value ]]</a-checkbox>
+                        </a-checkbox-group>
+                    </a-form-item>
+                    <a-form-item label="Metadata Only">
+                        <a-switch v-model="outbound.settings.sniffing.metadataOnly"></a-switch>
+                    </a-form-item>
+                    <a-form-item label="Route Only">
+                        <a-switch v-model="outbound.settings.sniffing.routeOnly"></a-switch>
+                    </a-form-item>
+                    <a-form-item label='{{ i18n "pages.inbounds.stream.sniffing.ipsExcluded" }}'>
+                        <a-select mode="tags" v-model="outbound.settings.sniffing.ipsExcluded" :token-separators="[',', ' ']"
+                            :dropdown-class-name="themeSwitcher.currentTheme"></a-select>
+                    </a-form-item>
+                    <a-form-item label='{{ i18n "pages.inbounds.stream.sniffing.domainsExcluded" }}'>
+                        <a-select mode="tags" v-model="outbound.settings.sniffing.domainsExcluded" :token-separators="[',', ' ']"
+                            :dropdown-class-name="themeSwitcher.currentTheme"></a-select>
+                    </a-form-item>
+                </template>
+            </template>
+
             <!-- dns settings -->
             <template v-if="outbound.protocol === Protocols.DNS">
                 <a-form-item label='{{ i18n "pages.inbounds.network" }}'>
@@ -100,14 +131,37 @@
                         <a-select-option :value="s" v-for="s in ['udp','tcp']">[[ s ]]</a-select-option>
                     </a-select>
                 </a-form-item>
-                <a-form-item label='non-IP queries'>
-                    <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="outbound.settings.nonIPQuery">
-                        <a-select-option :value="s" v-for="s in ['reject','drop','skip']">[[ s ]]</a-select-option>
-                    </a-select>
+                <a-form-item label="DNS Server Address">
+                    <a-input v-model.trim="outbound.settings.address"></a-input>
                 </a-form-item>
-                <a-form-item label='Block Types' v-if="outbound.settings.nonIPQuery === 'skip'">
-                    <a-input v-model.number="outbound.settings.blockTypes"></a-input>
+                <a-form-item label="Port">
+                    <a-input-number :min="1" :max="65535" v-model.number="outbound.settings.port"></a-input-number>
                 </a-form-item>
+                <a-form-item label="DNS Rules">
+                    <a-button icon="plus" type="primary" size="small" @click="outbound.settings.addRule()"></a-button>
+                </a-form-item>
+                <template v-for="(rule, index) in outbound.settings.rules">
+                    <a-divider :style="{ margin: '0' }">
+                        [[ index + 1 ]]
+                        <a-icon type="delete" @click="() => outbound.settings.delRule(index)"
+                            :style="{ color: 'rgb(255, 77, 79)', cursor: 'pointer' }"></a-icon>
+                    </a-divider>
+                    <a-form-item label="Action">
+                        <a-select v-model="rule.action" :dropdown-class-name="themeSwitcher.currentTheme">
+                            <a-select-option v-for="action in ['direct', 'hijack', 'drop', 'return']" :value="action">[[ action ]]</a-select-option>
+                        </a-select>
+                    </a-form-item>
+                    <a-form-item label="Query Type">
+                        <a-input v-model.trim="rule.qType" placeholder="1,28"></a-input>
+                    </a-form-item>
+                    <a-form-item label="Domain">
+                        <a-select mode="tags" v-model="rule.domain" :token-separators="[',']"
+                            placeholder="geosite:category-ads-all" :dropdown-class-name="themeSwitcher.currentTheme"></a-select>
+                    </a-form-item>
+                    <a-form-item v-if="rule.action === 'return'" label="Response Code">
+                        <a-input-number v-model.number="rule.rCode" :min="0" :max="65535" placeholder="5"></a-input-number>
+                    </a-form-item>
+                </template>
             </template>
 
             <!-- wireguard settings -->

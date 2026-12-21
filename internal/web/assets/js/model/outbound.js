@@ -11,6 +11,7 @@ const Protocols = {
     Wireguard: "wireguard",
     Hysteria: "hysteria",
     Masque: "masque",
+    Loopback: "loopback",
 };
 
 // Define alias properties non-enumerable so dropdowns do not display duplicate protocol entries
@@ -2097,6 +2098,8 @@ Outbound.Settings = class extends CommonClass {
             case Protocols.Masque:
             case Protocols.MASQUE:
                 return new Outbound.MasqueSettings();
+            case Protocols.Loopback:
+                return new Outbound.LoopbackSettings();
             default:
                 return null;
         }
@@ -2129,6 +2132,8 @@ Outbound.Settings = class extends CommonClass {
             case Protocols.Masque:
             case Protocols.MASQUE:
                 return Outbound.MasqueSettings.fromJson(json);
+            case Protocols.Loopback:
+                return Outbound.LoopbackSettings.fromJson(json);
             default:
                 return null;
         }
@@ -2313,30 +2318,99 @@ Outbound.BlackholeSettings = class extends CommonClass {
         };
     }
 };
+Outbound.LoopbackSettings = class extends CommonClass {
+    constructor(inboundTag = '', sniffing = new ReverseSniffing()) {
+        super();
+        this.inboundTag = inboundTag;
+        this.sniffing = sniffing;
+    }
+
+    static fromJson(json = {}) {
+        return new Outbound.LoopbackSettings(
+            json.inboundTag,
+            ReverseSniffing.fromJson(json.sniffing),
+        );
+    }
+
+    toJson() {
+        return {
+            inboundTag: this.inboundTag,
+            sniffing: this.sniffing.enabled ? this.sniffing.toJson() : undefined,
+        };
+    }
+};
 Outbound.DNSSettings = class extends CommonClass {
     constructor(
         network = 'udp',
         address = '',
         port = 53,
-        nonIPQuery = 'reject',
-        blockTypes = []
+        rules = Outbound.DNSSettings.legacyRules('reject', [])
     ) {
         super();
         this.network = network;
         this.address = address;
         this.port = port;
-        this.nonIPQuery = nonIPQuery;
-        this.blockTypes = blockTypes;
+        this.rules = rules;
+    }
+
+    addRule() {
+        this.rules.push(Outbound.DNSSettings.rule());
+    }
+
+    delRule(index) {
+        this.rules.splice(index, 1);
+    }
+
+    static rule(json = {}) {
+        return {
+            action: json.action || 'direct',
+            qType: Array.isArray(json.qType) ? json.qType.join(',') : String(json.qType ?? ''),
+            domain: Array.isArray(json.domain) ? json.domain : (json.domain ? [json.domain] : []),
+            rCode: json.rCode || 0,
+        };
+    }
+
+    static legacyRules(nonIPQuery, blockTypes) {
+        const mode = nonIPQuery || 'reject';
+        const rules = [];
+        if (blockTypes.length > 0) {
+            rules.push(mode === 'reject'
+                ? { action: 'return', qType: blockTypes, rCode: 5 }
+                : { action: 'drop', qType: blockTypes });
+        }
+        rules.push({ action: 'hijack', qType: [1, 28] });
+        rules.push(mode === 'reject'
+            ? { action: 'return', rCode: 5 }
+            : mode === 'drop' ? { action: 'drop' } : { action: 'direct' });
+        return rules.map(rule => Outbound.DNSSettings.rule(rule));
     }
 
     static fromJson(json = {}) {
-        return new Outbound.DNSSettings(
-            json.network,
-            json.address,
-            json.port,
-            json.nonIPQuery,
-            json.blockTypes,
-        );
+        let rules;
+        if (Array.isArray(json.rules)) {
+            rules = json.rules.map(rule => Outbound.DNSSettings.rule(rule));
+        } else {
+            const blockTypes = Array.isArray(json.blockTypes) ? json.blockTypes : [];
+            rules = Outbound.DNSSettings.legacyRules(json.nonIPQuery, blockTypes);
+        }
+        return new Outbound.DNSSettings(json.network, json.address, json.port, rules);
+    }
+
+    toJson() {
+        return {
+            network: this.network,
+            address: this.address || undefined,
+            port: this.port,
+            rules: this.rules.map(rule => {
+                const out = { action: rule.action };
+                const qType = String(rule.qType ?? '').split(',').map(t => t.trim()).filter(Boolean)
+                    .map(t => /^\d+$/.test(t) ? Number(t) : t);
+                if (qType.length > 0) out.qType = qType.length === 1 ? qType[0] : qType.join(',');
+                if (rule.domain?.length > 0) out.domain = rule.domain;
+                if (rule.action === 'return' && rule.rCode) out.rCode = rule.rCode;
+                return out;
+            }),
+        };
     }
 };
 Outbound.VmessSettings = class extends CommonClass {
