@@ -1007,9 +1007,13 @@ class UdpMask extends CommonClass {
     }
 
     toJson() {
+        let settings = this.settings;
+        if (this.type === 'sudoku') {
+            settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        }
         return {
             type: this.type,
-            settings: (this.settings && Object.keys(this.settings).length > 0) ? this.settings : undefined
+            settings: (settings && Object.keys(settings).length > 0) ? settings : undefined
         }
     }
 
@@ -1022,6 +1026,12 @@ class UdpMask extends CommonClass {
     }
 }
 UdpMask.XdnsTypes = { A: 1, CNAME: 5, TXT: 16, AAAA: 28 };
+
+UdpMask.listToJson = (value) => {
+    const list = Array.isArray(value) ? value : String(value ?? '').split(',');
+    const items = list.map(v => String(v).trim()).filter(Boolean);
+    return items.length ? items : undefined;
+};
 
 class TcpMask extends CommonClass {
     constructor(type = 'xmc', settings = {}) {
@@ -1109,7 +1119,11 @@ class TcpMask extends CommonClass {
     }
 
     toJson() {
-        return {type: this.type, settings: this.settings};
+        let settings = this.settings;
+        if (this.type === 'sudoku') {
+            settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        }
+        return {type: this.type, settings};
     }
 }
 
@@ -2833,7 +2847,7 @@ Outbound.WireguardSettings = class extends CommonClass {
         return {
             mtu: this.mtu ?? undefined,
             secretKey: this.secretKey,
-            address: this.address ? this.address.split(",") : [],
+            address: this.address ? this.address.split(",").map(address => address.trim()).filter(Boolean) : [],
             reserved: this.reserved ? this.reserved.split(",").map(Number) : undefined,
             peers: Outbound.WireguardSettings.Peer.toJsonArray(this.peers),
             noKernelTun: this.noKernelTun,

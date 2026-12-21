@@ -6,7 +6,7 @@
     </a-form-item>
     <a-form-item label='UDP Idle Timeout'>
         <a-input-number v-model.number="inbound.stream.hysteria.udpIdleTimeout"
-            :min="0"></a-input-number>
+            :min="0" :max="600"></a-input-number>
     </a-form-item>
     <a-form-item label='Masquerade'>
         <a-switch v-model="inbound.stream.hysteria.masqueradeSwitch"></a-switch>

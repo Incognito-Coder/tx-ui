@@ -1358,7 +1358,7 @@ class RealityStreamSettings extends XrayCommonClass {
             minClientVer: this.minClientVer,
             maxClientVer: this.maxClientVer,
             maxTimediff: this.maxTimediff,
-            shortIds: shortIds,
+            shortIds: shortIds.map(id => String(id).trim()).filter(Boolean),
             mldsa65Seed: this.mldsa65Seed,
             settings: this.settings,
         };
@@ -1556,9 +1556,13 @@ class UdpMask extends XrayCommonClass {
     }
 
     toJson() {
+        let settings = this.settings;
+        if (this.type === 'sudoku') {
+            settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        }
         return {
             type: this.type,
-            settings: (this.settings && Object.keys(this.settings).length > 0) ? this.settings : undefined
+            settings: (settings && Object.keys(settings).length > 0) ? settings : undefined
         };
     }
 
@@ -1571,6 +1575,12 @@ class UdpMask extends XrayCommonClass {
     }
 }
 UdpMask.XdnsTypes = { A: 1, CNAME: 5, TXT: 16, AAAA: 28 };
+
+UdpMask.listToJson = (value) => {
+    const list = Array.isArray(value) ? value : String(value ?? '').split(',');
+    const items = list.map(v => String(v).trim()).filter(Boolean);
+    return items.length ? items : undefined;
+};
 
 class TcpMask extends XrayCommonClass {
     constructor(type = 'xmc', settings = {}) {
@@ -1658,7 +1668,11 @@ class TcpMask extends XrayCommonClass {
     }
 
     toJson() {
-        return {type: this.type, settings: this.settings};
+        let settings = this.settings;
+        if (this.type === 'sudoku') {
+            settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        }
+        return {type: this.type, settings};
     }
 }
 
@@ -2511,7 +2525,7 @@ class Inbound extends XrayCommonClass {
                 params.set("sni", this.stream.reality.serverNames.split(",")[0]);
             }
             if (this.stream.reality.shortIds.length > 0) {
-                params.set("sid", this.stream.reality.shortIds.split(",")[0]);
+                params.set("sid", this.stream.reality.shortIds.split(",")[0].trim());
             }
             if (!ObjectUtil.isEmpty(this.stream.reality.settings.spiderX)) {
                 params.set("spx", this.stream.reality.settings.spiderX);
@@ -2739,7 +2753,7 @@ class Inbound extends XrayCommonClass {
                 params.set("sni", this.stream.reality.serverNames.split(",")[0]);
             }
             if (this.stream.reality.shortIds.length > 0) {
-                params.set("sid", this.stream.reality.shortIds.split(",")[0]);
+                params.set("sid", this.stream.reality.shortIds.split(",")[0].trim());
             }
             if (!ObjectUtil.isEmpty(this.stream.reality.settings.spiderX)) {
                 params.set("spx", this.stream.reality.settings.spiderX);
@@ -3938,6 +3952,8 @@ Inbound.WireguardSettings = class extends XrayCommonClass {
 
     toJson() {
         let peersJson = Inbound.WireguardSettings.Peer.toJsonArray(this.peers);
+        const addresses = (Array.isArray(this.address) ? this.address : (typeof this.address === 'string' && this.address.length > 0 ? [this.address] : []))
+            .map(address => String(address).trim()).filter(Boolean);
         return {
             mtu: this.mtu ?? undefined,
             secretKey: this.secretKey,
@@ -3945,7 +3961,7 @@ Inbound.WireguardSettings = class extends XrayCommonClass {
             peers: peersJson,
             clients: peersJson,
             noKernelTun: this.noKernelTun,
-            address: Array.isArray(this.address) && this.address.length > 0 ? this.address : (typeof this.address === 'string' && this.address.length > 0 ? [this.address] : ['10.0.0.1/24']),
+            address: addresses.length > 0 ? addresses : ['10.0.0.1/24'],
         };
     }
 };

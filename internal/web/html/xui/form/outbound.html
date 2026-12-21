@@ -648,7 +648,7 @@
                     </a-form-item>
                     <a-form-item label='Max Idle Timeout (s)'>
                         <a-input-number
-                                :max="120" :min="4"
+                                :max="600" :min="4"
                                 v-model.number="outbound.stream.hysteria.maxIdleTimeout"></a-input-number>
                     </a-form-item>
                     <a-form-item label='Keep Alive Period (s)'>
@@ -1052,7 +1052,7 @@
                     <a-form-item label="uTLS">
                         <a-select :dropdown-class-name="themeSwitcher.currentTheme"
                                   v-model="outbound.stream.reality.fingerprint">
-                            <a-select-option :value="key" v-for="key in UTLS_FINGERPRINT">[[ key ]]</a-select-option>
+                            <a-select-option :value="key" v-for="key in UTLS_FINGERPRINT" v-if="key !== UTLS_FINGERPRINT.UTLS_UNSAFE">[[ key ]]</a-select-option>
                         </a-select>
                     </a-form-item>
                     <a-form-item label="Short ID">
