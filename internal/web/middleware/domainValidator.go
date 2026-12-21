@@ -9,13 +9,15 @@ import (
 )
 
 func DomainValidatorMiddleware(domain string) gin.HandlerFunc {
+	domain = strings.TrimSuffix(strings.TrimPrefix(domain, "["), "]")
 	return func(c *gin.Context) {
 		host := c.Request.Host
-		if colonIndex := strings.LastIndex(host, ":"); colonIndex != -1 {
-			host, _, _ = net.SplitHostPort(c.Request.Host)
+		if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+			host = parsedHost
 		}
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 
-		if host != domain {
+		if !strings.EqualFold(host, domain) {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
