@@ -52,15 +52,26 @@
             domains: [],
             expectIPs: [],
             queryStrategy: 'UseIP',
-            skipFallback: true,
+            skipFallback: false,
         },
         ok() {
-            domains = dnsModal.dnsServer.domains.filter(d => d.length > 0);
-            expectIPs = dnsModal.dnsServer.expectIPs.filter(ip => ip.length > 0);
-            dnsModal.dnsServer.domains = domains;
-            dnsModal.dnsServer.expectIPs = expectIPs;
-            newDnsServer = (domains.length > 0 || expectIPs.length > 0 || (dnsModal.dnsServer.id && dnsModal.dnsServer.id.length > 0)) ? dnsModal.dnsServer : dnsModal.dnsServer.address;
-            ObjectUtil.execute(dnsModal.confirm, newDnsServer);
+            const server = { ...dnsModal.dnsServer };
+            const domains = (server.domains || []).filter(d => d.length > 0);
+            const expectedIPs = (server.expectIPs || []).filter(ip => ip.length > 0);
+            delete server.expectIPs;
+            delete server.expectedIPs;
+            if (expectedIPs.length > 0) server.expectedIPs = expectedIPs;
+            if (domains.length > 0) {
+                server.domains = domains;
+            } else {
+                delete server.domains;
+                delete server.skipFallback;
+            }
+            if (!server.id) delete server.id;
+            if (!server.skipFallback) delete server.skipFallback;
+            if (!server.queryStrategy || server.queryStrategy === 'UseIP') delete server.queryStrategy;
+            const onlyAddress = Object.keys(server).every(key => key === 'address');
+            ObjectUtil.execute(dnsModal.confirm, onlyAddress ? server.address : server);
         },
 
         show({
@@ -75,35 +86,15 @@
             this.okText = okText;
             this.confirm = confirm;
             this.visible = true;
-            if (isEdit) {
-                if (typeof dnsServer == 'object') {
-                    this.dnsServer = {
-                        id: dnsServer.id ?? "",
-                        address: dnsServer.address ?? "",
-                        domains: dnsServer.domains ?? [],
-                        expectIPs: dnsServer.expectIPs ?? [],
-                        queryStrategy: dnsServer.queryStrategy ?? 'UseIP',
-                        skipFallback: dnsServer.skipFallback ?? true,
-                    };
-                } else {
-                    this.dnsServer = {
-                        id: "",
-                        address: dnsServer ?? "",
-                        domains: [],
-                        expectIPs: [],
-                        queryStrategy: 'UseIP',
-                        skipFallback: true,
-                    }
-                }
+            const blank = { id: "", address: "localhost", domains: [], expectIPs: [], queryStrategy: 'UseIP', skipFallback: false };
+            if (isEdit && typeof dnsServer == 'object' && dnsServer) {
+                const expectIPs = [...(dnsServer.expectedIPs ?? dnsServer.expectIPs ?? [])];
+                this.dnsServer = { ...blank, ...dnsServer, domains: [...(dnsServer.domains ?? [])], expectIPs };
+                delete this.dnsServer.expectedIPs;
+            } else if (isEdit) {
+                this.dnsServer = { ...blank, address: dnsServer ?? "" };
             } else {
-                this.dnsServer = {
-                    id: "",
-                    address: "localhost",
-                    domains: [],
-                    expectIPs: [],
-                    queryStrategy: 'UseIP',
-                    skipFallback: true,
-                }
+                this.dnsServer = { ...blank };
             }
             this.isEdit = isEdit;
         },

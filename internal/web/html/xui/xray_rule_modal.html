@@ -174,6 +174,7 @@
         okText: '{{ i18n "sure" }}',
         isEdit: false,
         confirm: null,
+        extra: {},
         rule: {
             type: "field",
             domain: "",
@@ -192,6 +193,7 @@
             outboundTag: "",
             balancerTag: "",
         },
+        formKeys: ['type', 'domainMatcher', 'domain', 'domains', 'ip', 'port', 'localIP', 'localPort', 'sourcePort', 'vlessRoute', 'network', 'source', 'sourceIP', 'user', 'inboundTag', 'protocol', 'attrs', 'outboundTag', 'balancerTag', 'ruleTag'],
         inboundTags: [],
         outboundTags: [],
         users: [],
@@ -213,23 +215,30 @@
             this.confirm = confirm;
             this.visible = true;
             if (isEdit) {
-                this.rule.domain = rule.domain ? rule.domain.join(',') : [];
-                this.rule.ip = rule.ip ? rule.ip.join(',') : [];
-                this.rule.port = rule.port;
-                this.rule.localIP = rule.localIP ? rule.localIP.join(',') : [];
-                this.rule.localPort = rule.localPort;
-                this.rule.sourcePort = rule.sourcePort;
-                this.rule.vlessRoute = rule.vlessRoute;
-                this.rule.network = rule.network;
-                this.rule.sourceIP = rule.sourceIP ? rule.sourceIP.join(',') : [];
-                this.rule.user = rule.user ? rule.user.join(',') : [];
-                this.rule.inboundTag = rule.inboundTag;
-                this.rule.protocol = rule.protocol;
-                this.rule.attrs = rule.attrs ? Object.entries(rule.attrs) : [];
-                this.rule.outboundTag = rule.outboundTag;
-                this.rule.balancerTag = rule.balancerTag ? rule.balancerTag : "";
-            } else {
+                const join = list => Array.isArray(list) ? list.join(',') : (list ?? '');
+                this.extra = Object.fromEntries(Object.entries(rule).filter(([key]) => !ruleModal.formKeys.includes(key)));
                 this.rule = {
+                    type: "field",
+                    domain: join(rule.domain ?? rule.domains),
+                    ip: join(rule.ip),
+                    port: rule.port ?? "",
+                    localIP: join(rule.localIP),
+                    localPort: rule.localPort ?? "",
+                    sourcePort: rule.sourcePort ?? "",
+                    vlessRoute: rule.vlessRoute ?? "",
+                    network: rule.network ?? "",
+                    sourceIP: join(rule.sourceIP ?? rule.source),
+                    user: join(rule.user),
+                    inboundTag: rule.inboundTag || [],
+                    protocol: rule.protocol || [],
+                    attrs: rule.attrs ? Object.entries(rule.attrs) : [],
+                    outboundTag: rule.outboundTag ?? "",
+                    balancerTag: rule.balancerTag ?? "",
+                };
+            } else {
+                this.extra = {};
+                this.rule = {
+                    type: "field",
                     domain: "",
                     ip: "",
                     port: "",
@@ -277,7 +286,7 @@
         getResult() {
             value = ruleModal.rule;
             rule = {};
-            newRule = {};
+            newRule = { ...ruleModal.extra };
             rule.type = "field";
             rule.domain = value.domain.length > 0 ? value.domain.split(',').map(s => s.trim()) : [];
             rule.ip = value.ip.length > 0 ? value.ip.split(',').map(s => s.trim()) : [];
