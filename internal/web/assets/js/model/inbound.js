@@ -617,6 +617,9 @@ class xHTTPStreamSettings extends XrayCommonClass {
                 h2Params = this.h2Params;
             }
         }
+        const placement = this.uplinkDataPlacement;
+        const validPlacement = placement === 'auto' || placement === 'body'
+            || (this.mode === 'packet-up' && (placement === 'header' || placement === 'cookie'));
         return {
             path: this.path,
             host: this.host,
@@ -637,7 +640,7 @@ class xHTTPStreamSettings extends XrayCommonClass {
             sessionKey: this.sessionKey,
             seqPlacement: this.seqPlacement,
             seqKey: this.seqKey,
-            uplinkDataPlacement: this.uplinkDataPlacement,
+            uplinkDataPlacement: validPlacement ? placement : undefined,
             uplinkDataKey: this.uplinkDataKey,
             uplinkChunkSize: this.uplinkChunkSize,
             noGRPCHeader: this.noGRPCHeader,
