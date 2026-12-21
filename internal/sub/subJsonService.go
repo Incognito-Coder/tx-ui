@@ -515,11 +515,8 @@ func (s *SubJsonService) tlsData(tData map[string]interface{}) map[string]interf
 	} else if fingerprint, ok := tData["fingerprint"].(string); ok && fingerprint != "" {
 		tlsData["fingerprint"] = fingerprint
 	}
-	if allowInsecure, ok := tlsClientSettings["allowInsecure"].(bool); ok {
-		tlsData["allowInsecure"] = allowInsecure
-	} else if allowInsecure, ok := tData["allowInsecure"].(bool); ok {
-		tlsData["allowInsecure"] = allowInsecure
-	}
+	// allowInsecure is a share-link hint only; Xray-core refuses it in config
+	// JSON, which checks self-signed servers with pinned cert settings instead.
 	if minVersion, ok := tData["minVersion"].(string); ok && minVersion != "" {
 		tlsData["minVersion"] = minVersion
 	}
