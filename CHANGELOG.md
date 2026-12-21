@@ -5,6 +5,19 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 🐛 Bug Fixes & Improvements
+- **Xray Config Compatibility & Validation**: Validate inbound, outbound, routing, and template settings with Xray-core before saving; preserve geodata and version settings; remove unsupported TLS, ECH, XHTTP, and finalmask values; supply the core's defaults for VLESS encryption and raw VMess TCP headers; and normalize legacy DNS and proxy outbound formats when building configs.
+- **TLS, REALITY & Transport Handling**: Keep valid TLS and REALITY defaults, accept TLS handshakes without SNI when the panel domain is an IP, add ECH config lists to share links and Hysteria 2 certificate pins, omit unsupported ECH force-query values from subscription output, and preserve form settings that do not have dedicated fields.
+- **Runtime & Routing Reliability**: Keep active clients online through traffic resets, normalize live VLESS user updates, share probe results across balancers, clear stale flow and mux values, and avoid exposing a Shadowsocks 2022 server key when every multi-user client is disabled.
+- **Link & Host Validation**: Correct mKCP, SIP002, Trojan, Hysteria 2, and other legacy proxy-link imports; parse brutal bandwidth units accurately; and normalize IP domains during host validation.
+
+### 🚀 Features & Enhancements
+- **Outbound and Finalmask Support**: Add DNS outbound rules, loopback sniffing, dial socket options, WireGuard UDP masks, and the supported finalmask ordering; write Trojan, Shadowsocks, SOCKS, and HTTP outbounds in flat core format while continuing to read legacy settings.
+- **Xray Settings & Transports**: Expose missing transport, TLS, REALITY, and XHTTP settings, including the supported XHTTP session ID placement; add Freedom socket strategy handling and extra inbound listening ports.
+- **Routing Rules**: Expose process matching and webhooks with deduplication settings, preserving existing webhook headers when editing rules.
+
 ## [v1.0.0] - 2026-12-21
 
 ### 🐛 Bug Fixes & Improvements
