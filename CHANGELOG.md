@@ -5,7 +5,7 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [v1.0.0] - 2026-12-07
+## [v1.0.0] - 2026-12-21
 
 ### 🐛 Bug Fixes & Improvements
 - **Iran Geodata Rules Source (`x-ui.sh`, `build.sh`, `build.ps1`, `DockerInit.sh`, `.github/workflows/release.yml`, `README*.md`)**:
@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Database Integrity Status Badge (`internal/web/html/xui/settings.html`, `internal/database/maintenance.go`)**:
   - Fixed PostgreSQL `ok (PostgreSQL)` integrity status rendering as a red error tag in `settings.html` by matching `ok`, `ok ...`, and `ok(...)` in `dbIntegrityOk` (with a `blue` spinning `sync` state while loading).
   - Updated `GetDBStatus()` for PostgreSQL to verify connectivity via `SELECT 1;` if `pg_database_size(current_database())` fails instead of unconditionally reporting `"ok (PostgreSQL)"`.
+- **404 & Favicon Security (`internal/web/controller/util.go`, `internal/web/web.go`, `internal/web/html/404.html`)**:
+  - Prevented unauthenticated and out-of-base-path 404 pages from exposing the configured panel path or navigation links, and removed the root favicon redirect that disclosed the base path.
+- **Client Device HWID Persistence (`internal/sub/device.go`, `internal/web/service/node_client.go`)**:
+  - Corrected the database column used to store and clear client device HWIDs so device records persist against `device_hw_id`.
 - **UI, Theme & Responsive Layout Fixes**:
   - **Light Mode & Theme Submenu Polish (`themeSwitch.html`, `panel.css`)**: Removed pre-mount `.dark` class mutations on `#app` (preventing Vue 2 `staticClass` lock-in) and exposed reactive `currentTheme` so switching between Dark, Ultra-Dark, and Light modes updates cleanly; compacted theme swatch spacing with auto scroll-into-view and scoped `.panel-menu-logout` rules away from `:last-child` so `Theme Color` no longer displays a logout divider or red hover tint.
   - **Sidebar Rendering & Dark Empty-State SVGs (`common_sider.html`, `panel.css`, `controller/util.go`)**: Removed `breakpoint="md"` from `#sider` and disabled `.anticon + span` width/opacity transition lag so sidebar labels remain unclipped at full width during `fullPage` captures and desktop collapses cleanly; styled Ant Design Vue 1.7 `<svg>` empty-state placeholders for Dark Mode; and used `c.Request.URL.Path` for `request_uri` so routes with query parameters (e.g., `/panel/clients?inboundId=1`) keep the sidebar selection active.
