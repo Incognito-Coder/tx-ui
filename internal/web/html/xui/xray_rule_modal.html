@@ -63,6 +63,23 @@
             </template>
             <a-input placeholder="e.g. 0-255" v-model.trim="ruleModal.rule.vlessRoute"></a-input>
         </a-form-item>
+        <a-form-item>
+            <template slot="label">
+                <a-tooltip>
+                    <template slot="title">
+                        <span>{{ i18n "pages.xray.rules.useComma" }}</span>
+                    </template>
+                    Process <a-icon type="question-circle"></a-icon>
+                </a-tooltip>
+            </template>
+            <a-input placeholder="e.g. curl, self/" v-model.trim="ruleModal.rule.process"></a-input>
+        </a-form-item>
+        <a-form-item label='Webhook URL'>
+            <a-input placeholder="https://example.com/hook" v-model.trim="ruleModal.rule.webhookUrl"></a-input>
+        </a-form-item>
+        <a-form-item v-if="ruleModal.rule.webhookUrl" label='Webhook Deduplication (s)'>
+            <a-input-number :min="0" v-model.number="ruleModal.rule.webhookDedup"></a-input-number>
+        </a-form-item>
         <a-form-item label='Network'>
             <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="ruleModal.rule.network">
                 <a-select-option :value="x" v-for="x in ['','TCP','UDP','TCP,UDP']">[[ x ]]</a-select-option>
@@ -187,13 +204,17 @@
             network: "",
             sourceIP: "",
             user: "",
+            process: "",
+            webhookUrl: "",
+            webhookDedup: 0,
             inboundTag: [],
             protocol: [],
             attrs: [],
             outboundTag: "",
             balancerTag: "",
         },
-        formKeys: ['type', 'domainMatcher', 'domain', 'domains', 'ip', 'port', 'localIP', 'localPort', 'sourcePort', 'vlessRoute', 'network', 'source', 'sourceIP', 'user', 'inboundTag', 'protocol', 'attrs', 'outboundTag', 'balancerTag', 'ruleTag'],
+        formKeys: ['type', 'domainMatcher', 'domain', 'domains', 'ip', 'port', 'localIP', 'localPort', 'sourcePort', 'vlessRoute', 'network', 'source', 'sourceIP', 'user', 'process', 'webhook', 'inboundTag', 'protocol', 'attrs', 'outboundTag', 'balancerTag', 'ruleTag'],
+        webhookHeaders: undefined,
         inboundTags: [],
         outboundTags: [],
         users: [],
@@ -229,14 +250,19 @@
                     network: rule.network ?? "",
                     sourceIP: join(rule.sourceIP ?? rule.source),
                     user: join(rule.user),
+                    process: join(rule.process),
+                    webhookUrl: rule.webhook?.url ?? "",
+                    webhookDedup: rule.webhook?.deduplication ?? 0,
                     inboundTag: rule.inboundTag || [],
                     protocol: rule.protocol || [],
                     attrs: rule.attrs ? Object.entries(rule.attrs) : [],
                     outboundTag: rule.outboundTag ?? "",
                     balancerTag: rule.balancerTag ?? "",
                 };
+                this.webhookHeaders = rule.webhook?.headers;
             } else {
                 this.extra = {};
+                this.webhookHeaders = undefined;
                 this.rule = {
                     type: "field",
                     domain: "",
@@ -249,6 +275,9 @@
                     network: "",
                     sourceIP: "",
                     user: "",
+                    process: "",
+                    webhookUrl: "",
+                    webhookDedup: 0,
                     inboundTag: [],
                     protocol: [],
                     attrs: [],
@@ -298,6 +327,14 @@
             rule.network = value.network;
             rule.sourceIP = value.sourceIP.length > 0 ? value.sourceIP.split(',').map(s => s.trim()) : [];
             rule.user = value.user.length > 0 ? value.user.split(',').map(s => s.trim()) : [];
+            rule.process = value.process.length > 0 ? value.process.split(',').map(s => s.trim()).filter(Boolean) : [];
+            if (value.webhookUrl) {
+                rule.webhook = { url: value.webhookUrl };
+                if (value.webhookDedup) rule.webhook.deduplication = value.webhookDedup;
+                if (ruleModal.webhookHeaders && Object.keys(ruleModal.webhookHeaders).length > 0) {
+                    rule.webhook.headers = ruleModal.webhookHeaders;
+                }
+            }
             rule.inboundTag = value.inboundTag;
             rule.protocol = value.protocol;
             rule.attrs = Object.fromEntries(value.attrs);
