@@ -3079,12 +3079,16 @@ class Inbound extends XrayCommonClass {
         if (this.canEnableStream() || this.stream?.sockopt || (this.canEnableExternalProxy() && this.stream?.externalProxy?.length > 0)) {
             streamSettings = this.stream.toJson();
         }
+        const settings = this.settings instanceof XrayCommonClass ? this.settings.toJson() : this.settings;
+        if (this.protocol === Protocols.VLESS && !this.canEnableTlsFlow() && Array.isArray(settings?.clients)) {
+            settings.clients.forEach(client => { if (client) client.flow = ''; });
+        }
         return {
             port: this.port,
             extraPorts: this.extraPorts || undefined,
             listen: this.listen,
             protocol: this.protocol,
-            settings: this.settings instanceof XrayCommonClass ? this.settings.toJson() : this.settings,
+            settings: settings,
             streamSettings: streamSettings,
             tag: this.tag,
             sniffing: this.sniffing.toJson(),

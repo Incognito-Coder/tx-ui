@@ -2054,13 +2054,17 @@ class Outbound extends CommonClass {
                 if (fm) stream.finalmask = fm;
             }
         }
+        let settingsOut = this.settings instanceof CommonClass ? this.settings.toJson() : this.settings;
+        if (this.protocol === Protocols.VLESS && !this.canEnableTlsFlow() && settingsOut) {
+            delete settingsOut.flow;
+        }
         return {
             tag: this.tag == '' ? undefined : this.tag,
             protocol: this.protocol,
-            settings: this.settings instanceof CommonClass ? this.settings.toJson() : this.settings,
+            settings: settingsOut,
             streamSettings: stream,
             sendThrough: this.sendThrough != "" ? this.sendThrough : undefined,
-            mux: this.mux?.enabled ? this.mux : undefined,
+            mux: this.mux?.enabled && this.canEnableMux() ? this.mux : undefined,
         };
     }
 }
