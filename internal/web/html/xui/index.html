@@ -1586,7 +1586,8 @@
                         if (restartMsg.success) {
                             this.loading(true);
                             await PromiseUtil.sleep(5000);
-                            location.reload();
+                            const restoredBasePath = uploadMsg.obj?.basePath || basePath;
+                            window.location.replace(restoredBasePath);
                         }
                     }
                 });

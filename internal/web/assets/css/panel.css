@@ -16,6 +16,7 @@
     --ui-bg: #e8edf4;
     --ui-surface: #ffffff;
     --ui-surface-muted: #f1f4f9;
+    --ui-surface-hover: #f3f6fa;
     --ui-border: #d4dce7;
     --ui-border-strong: #bcc7d6;
     --ui-text: #0f172a;
@@ -2038,22 +2039,24 @@ body.dark .ant-tag.tag-disabled * {
 
 /* Disabled Checkboxes & Radio Buttons */
 .ant-checkbox-disabled + span,
-.ant-radio-disabled + span,
+.ant-radio-disabled + span {
+    color: var(--ui-text-muted) !important;
+    cursor: not-allowed !important;
+    opacity: 0.65 !important;
+}
+
 .ant-radio-button-wrapper-disabled {
     color: var(--ui-text-muted) !important;
     cursor: not-allowed !important;
     opacity: 0.65 !important;
+    background-color: var(--ui-surface-muted) !important;
+    border-color: var(--ui-border) !important;
 }
 
 .ant-checkbox-disabled .ant-checkbox-inner,
 .ant-radio-disabled .ant-radio-inner {
     background-color: var(--ui-surface-muted) !important;
     border-color: var(--ui-border-strong) !important;
-}
-
-.ant-radio-button-wrapper-disabled {
-    background-color: var(--ui-surface-muted) !important;
-    border-color: var(--ui-border) !important;
 }
 
 /* Disabled Menus and Dropdowns */
@@ -2967,6 +2970,7 @@ body.dark {
     --ui-bg: #0c111b;
     --ui-surface: #151c28;
     --ui-surface-muted: #1d2735;
+    --ui-surface-hover: #222d3c;
     --ui-border: #2c3849;
     --ui-border-strong: #3b4a5e;
     --ui-text: #e8edf5;
@@ -3323,6 +3327,7 @@ html[data-theme="ultra-dark"] body.dark {
     --ui-bg: #090b10;
     --ui-surface: #11141a;
     --ui-surface-muted: #191d25;
+    --ui-surface-hover: #20252e;
     --ui-border: #292f3a;
     --ui-border-strong: #3a424f;
     --ui-text: #edf0f5;

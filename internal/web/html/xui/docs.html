@@ -1655,11 +1655,13 @@
             method: "POST",
             path: "/panel/api/server/importDB",
             summary: "Restore database from file",
-            description: "Uploads a .db file (multipart/form-data with field name 'db') to restore panel configuration.",
+            description: "Uploads a .db file (multipart/form-data with field name 'db') to restore panel configuration. The response includes the restored webBasePath.",
             contentType: "multipart/form-data",
             response: {
                 success: true,
-                msg: "Database restored successfully"
+                obj: {
+                    basePath: "/restored-panel/"
+                }
             }
         },
         {

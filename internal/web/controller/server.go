@@ -468,8 +468,6 @@ func (a *ServerController) importDB(c *gin.Context) {
 		return
 	}
 	defer file.Close()
-	// Always restart Xray before return
-	defer a.serverService.RestartXrayService()
 	defer func() {
 		a.lastGetStatusTime = time.Now()
 	}()
@@ -479,7 +477,12 @@ func (a *ServerController) importDB(c *gin.Context) {
 		jsonMsg(c, "", err)
 		return
 	}
-	jsonObj(c, "Import DB", nil)
+	basePath, err := a.settingService.GetBasePath()
+	if err != nil {
+		jsonMsg(c, "get restored panel path", err)
+		return
+	}
+	jsonObj(c, gin.H{"basePath": basePath}, nil)
 }
 
 func (a *ServerController) getNewX25519Cert(c *gin.Context) {
@@ -661,4 +664,3 @@ func (a *ServerController) getMinecraftProfile(c *gin.Context) {
 	}
 	jsonObj(c, profile, nil)
 }
-

@@ -585,7 +585,7 @@ func (s *ServerService) GetXrayVersions() ([]string, error) {
 	return versions, nil
 }
 
-func (s *ServerService) StopXrayService() (string error) {
+func (s *ServerService) StopXrayService() error {
 	err := s.xrayService.StopXray()
 	if err != nil {
 		logger.Error("stop xray failed:", err)
@@ -595,15 +595,8 @@ func (s *ServerService) StopXrayService() (string error) {
 	return nil
 }
 
-func (s *ServerService) RestartXrayService() (string error) {
-	defer func() {
-		err := s.xrayService.RestartXray(true)
-		if err != nil {
-			logger.Error("start xray failed:", err)
-		}
-	}()
-
-	return nil
+func (s *ServerService) RestartXrayService() error {
+	return s.xrayService.RestartXray(true)
 }
 
 func (s *ServerService) RollbackXrayConfig() error {
@@ -1518,7 +1511,7 @@ func (s *ServerService) GetDb() ([]byte, error) {
 	return fileContents, nil
 }
 
-func (s *ServerService) ImportDB(file multipart.File) error {
+func (s *ServerService) ImportDB(file multipart.File) (retErr error) {
 	// 1. Seek to beginning of multipart file
 	if seeker, ok := file.(io.Seeker); ok {
 		_, _ = seeker.Seek(0, io.SeekStart)
@@ -1581,24 +1574,29 @@ func (s *ServerService) ImportDB(file multipart.File) error {
 		return common.NewErrorf("Database verification failed: %v", err)
 	}
 
+	// Both import targets stop Xray before replacing its configuration. Restart it
+	// once on every exit path, including failed imports, and return startup errors.
+	_ = s.StopXrayService()
+	defer func() {
+		if restartErr := s.RestartXrayService(); restartErr != nil {
+			if retErr == nil {
+				retErr = common.NewErrorf("database import finished, but failed to start Xray: %v", restartErr)
+			} else {
+				logger.Error("failed to restart Xray after database import error:", restartErr)
+			}
+		}
+	}()
+
 	// 5. If running on PostgreSQL, import tables from SQLite temp file directly into PostgreSQL
 	if database.IsPostgres() {
-		s.StopXrayService()
 		if err := database.ImportSQLiteToPostgres(tempPath); err != nil {
-			_ = s.RestartXrayService()
 			return common.NewErrorf("Failed to import database into PostgreSQL: %v", err)
 		}
 		s.inboundService.MigrateDB()
-		if err := s.RestartXrayService(); err != nil {
-			return common.NewErrorf("Imported DB successfully into PostgreSQL, but failed to start Xray: %v", err)
-		}
 		return nil
 	}
 
 	// 6. If running on SQLite:
-	// Stop Xray service first
-	s.StopXrayService()
-
 	// Checkpoint and close current live DB so locks and active connection handles are completely released
 	_ = database.Checkpoint()
 	if err := database.CloseDB(); err != nil {
@@ -1664,11 +1662,6 @@ func (s *ServerService) ImportDB(file multipart.File) error {
 	_ = os.Remove(fallbackWalPath)
 
 	s.inboundService.MigrateDB()
-
-	// Restart Xray
-	if err := s.RestartXrayService(); err != nil {
-		return common.NewErrorf("Imported DB successfully, but failed to start Xray: %v", err)
-	}
 
 	return nil
 }
