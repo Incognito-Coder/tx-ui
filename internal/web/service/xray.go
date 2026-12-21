@@ -383,6 +383,9 @@ func NormalizeStreamSettings(stream map[string]interface{}) bool {
 	if xray.FixUplinkDataPlacement(stream) {
 		changed = true
 	}
+	if xray.DropLegacyXHTTPSessionKeys(stream) {
+		changed = true
+	}
 	return changed
 }
 

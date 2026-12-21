@@ -91,7 +91,7 @@
     </a-form-item>
     <a-form-item label="Session Placement">
         <a-select :dropdown-class-name="themeSwitcher.currentTheme"
-                  v-model="inbound.stream.xhttp.sessionPlacement">
+                  v-model="inbound.stream.xhttp.sessionIDPlacement">
             <a-select-option value>Default (path)</a-select-option>
             <a-select-option value="path">path</a-select-option>
             <a-select-option value="header">header</a-select-option>
@@ -100,9 +100,16 @@
         </a-select>
     </a-form-item>
     <a-form-item label="Session Key"
-        v-if="inbound.stream.xhttp.sessionPlacement && inbound.stream.xhttp.sessionPlacement !== 'path'">
+        v-if="inbound.stream.xhttp.sessionIDPlacement && inbound.stream.xhttp.sessionIDPlacement !== 'path'">
         <a-input placeholder="x_session"
-                 v-model.trim="inbound.stream.xhttp.sessionKey"></a-input>
+                 v-model.trim="inbound.stream.xhttp.sessionIDKey"></a-input>
+    </a-form-item>
+    <a-form-item label="Session ID Table">
+        <a-auto-complete v-model.trim="inbound.stream.xhttp.sessionIDTable" placeholder="hex"
+            :data-source="['hex', 'HEX', 'number', 'alphabet', 'ALPHABET', 'Alphabet', 'base36', 'BASE36', 'Base62']"></a-auto-complete>
+    </a-form-item>
+    <a-form-item label="Session ID Length" v-if="inbound.stream.xhttp.sessionIDTable">
+        <a-input v-model.trim="inbound.stream.xhttp.sessionIDLength" placeholder="16-32"></a-input>
     </a-form-item>
     <a-form-item label="Sequence Placement">
         <a-select :dropdown-class-name="themeSwitcher.currentTheme"

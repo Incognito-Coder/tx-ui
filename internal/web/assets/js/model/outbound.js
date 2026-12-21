@@ -455,6 +455,10 @@ class xHTTPStreamSettings extends CommonClass {
             hKeepAlivePeriod: 0,
         },
         downloadSettings = undefined,
+        sessionIDPlacement = '',
+        sessionIDKey = '',
+        sessionIDTable = '',
+        sessionIDLength = '',
     ) {
         super();
         this.path = path;
@@ -464,6 +468,16 @@ class xHTTPStreamSettings extends CommonClass {
         this.scMinPostsIntervalMs = scMinPostsIntervalMs;
         this.xmux = xmux;
         this.downloadSettings = downloadSettings;
+        this.sessionIDPlacement = sessionIDPlacement;
+        this.sessionIDKey = sessionIDKey;
+        this.sessionIDTable = sessionIDTable;
+        this.sessionIDLength = sessionIDLength === undefined || sessionIDLength === null ? '' : String(sessionIDLength);
+    }
+
+    static normalizeSessionIDLength(value) {
+        const text = String(value ?? '').trim();
+        if (text === '') return undefined;
+        return /^\d+$/.test(text) ? Number(text) : text;
     }
 
     static fromJson(json = {}) {
@@ -475,6 +489,10 @@ class xHTTPStreamSettings extends CommonClass {
             json.scMinPostsIntervalMs,
             json.xmux,
             json.downloadSettings,
+            json.sessionIDPlacement,
+            json.sessionIDKey,
+            json.sessionIDTable,
+            json.sessionIDLength,
         );
     }
 
@@ -494,6 +512,10 @@ class xHTTPStreamSettings extends CommonClass {
                 hKeepAlivePeriod: this.xmux.hKeepAlivePeriod,
             },
             downloadSettings: this.downloadSettings ? this.downloadSettings : undefined,
+            sessionIDPlacement: this.sessionIDPlacement || undefined,
+            sessionIDKey: this.sessionIDKey || undefined,
+            sessionIDTable: this.sessionIDTable || undefined,
+            sessionIDLength: xHTTPStreamSettings.normalizeSessionIDLength(this.sessionIDLength),
         };
     }
 }

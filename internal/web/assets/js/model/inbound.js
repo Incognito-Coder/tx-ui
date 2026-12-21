@@ -527,8 +527,10 @@ class xHTTPStreamSettings extends XrayCommonClass {
         xPaddingPlacement = '',
         xPaddingMethod = '',
         uplinkHTTPMethod = '',
-        sessionPlacement = '',
-        sessionKey = '',
+        sessionIDPlacement = '',
+        sessionIDKey = '',
+        sessionIDTable = '',
+        sessionIDLength = '',
         seqPlacement = '',
         seqKey = '',
         uplinkDataPlacement = '',
@@ -554,8 +556,10 @@ class xHTTPStreamSettings extends XrayCommonClass {
         this.xPaddingPlacement = xPaddingPlacement;
         this.xPaddingMethod = xPaddingMethod;
         this.uplinkHTTPMethod = uplinkHTTPMethod;
-        this.sessionPlacement = sessionPlacement;
-        this.sessionKey = sessionKey;
+        this.sessionIDPlacement = sessionIDPlacement;
+        this.sessionIDKey = sessionIDKey;
+        this.sessionIDTable = sessionIDTable;
+        this.sessionIDLength = sessionIDLength === undefined || sessionIDLength === null ? '' : String(sessionIDLength);
         this.seqPlacement = seqPlacement;
         this.seqKey = seqKey;
         this.uplinkDataPlacement = uplinkDataPlacement;
@@ -564,6 +568,12 @@ class xHTTPStreamSettings extends XrayCommonClass {
         this.noGRPCHeader = noGRPCHeader;
         this.scMinPostsIntervalMs = scMinPostsIntervalMs;
         this.h2Params = h2Params;
+    }
+
+    static normalizeSessionIDLength(value) {
+        const text = String(value ?? '').trim();
+        if (text === '') return undefined;
+        return /^\d+$/.test(text) ? Number(text) : text;
     }
 
     static fromJson(json = {}) {
@@ -587,8 +597,10 @@ class xHTTPStreamSettings extends XrayCommonClass {
             json.xPaddingPlacement,
             json.xPaddingMethod,
             json.uplinkHTTPMethod,
-            json.sessionPlacement,
-            json.sessionKey,
+            json.sessionIDPlacement,
+            json.sessionIDKey,
+            json.sessionIDTable,
+            json.sessionIDLength,
             json.seqPlacement,
             json.seqKey,
             json.uplinkDataPlacement,
@@ -636,8 +648,10 @@ class xHTTPStreamSettings extends XrayCommonClass {
             xPaddingPlacement: this.xPaddingPlacement,
             xPaddingMethod: this.xPaddingMethod,
             uplinkHTTPMethod: this.uplinkHTTPMethod,
-            sessionPlacement: this.sessionPlacement,
-            sessionKey: this.sessionKey,
+            sessionIDPlacement: this.sessionIDPlacement || undefined,
+            sessionIDKey: this.sessionIDKey || undefined,
+            sessionIDTable: this.sessionIDTable || undefined,
+            sessionIDLength: xHTTPStreamSettings.normalizeSessionIDLength(this.sessionIDLength),
             seqPlacement: this.seqPlacement,
             seqKey: this.seqKey,
             uplinkDataPlacement: validPlacement ? placement : undefined,

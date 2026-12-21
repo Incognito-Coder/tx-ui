@@ -502,6 +502,27 @@
                             <a-select-option :value="key" v-for="key in MODE_OPTION">[[ key ]]</a-select-option>
                         </a-select>
                     </a-form-item>
+                    <a-form-item label="Session ID Placement">
+                        <a-select :dropdown-class-name="themeSwitcher.currentTheme"
+                                  v-model="outbound.stream.xhttp.sessionIDPlacement">
+                            <a-select-option value>Default (path)</a-select-option>
+                            <a-select-option value="path">path</a-select-option>
+                            <a-select-option value="header">header</a-select-option>
+                            <a-select-option value="cookie">cookie</a-select-option>
+                            <a-select-option value="query">query</a-select-option>
+                        </a-select>
+                    </a-form-item>
+                    <a-form-item label="Session ID Key"
+                        v-if="outbound.stream.xhttp.sessionIDPlacement && outbound.stream.xhttp.sessionIDPlacement !== 'path'">
+                        <a-input v-model.trim="outbound.stream.xhttp.sessionIDKey" placeholder="x_session"></a-input>
+                    </a-form-item>
+                    <a-form-item label="Session ID Table">
+                        <a-auto-complete v-model.trim="outbound.stream.xhttp.sessionIDTable" placeholder="hex"
+                            :data-source="['hex', 'HEX', 'number', 'alphabet', 'ALPHABET', 'Alphabet', 'base36', 'BASE36', 'Base62']"></a-auto-complete>
+                    </a-form-item>
+                    <a-form-item label="Session ID Length" v-if="outbound.stream.xhttp.sessionIDTable">
+                        <a-input v-model.trim="outbound.stream.xhttp.sessionIDLength" placeholder="16-32"></a-input>
+                    </a-form-item>
                     <a-form-item label="No gRPC Header"
                         v-if="outbound.stream.xhttp.mode === 'stream-up' || outbound.stream.xhttp.mode === 'stream-one'">
                         <a-switch v-model="outbound.stream.xhttp.noGRPCHeader"></a-switch>
