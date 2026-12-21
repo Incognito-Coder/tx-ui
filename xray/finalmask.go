@@ -2,6 +2,7 @@ package xray
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"x-ui/internal/util/json_util"
@@ -33,8 +34,8 @@ func TakeUDPHop(stream map[string]any) map[string]any {
 
 // MoveUDPHopToMask rewrites quicParams.udpHop of a client stream into the
 // "udphop" UDP mask, which reproduces the old hopping: a fresh local socket to
-// another server port on every interval. The mask goes first, since the core
-// rejects a mask that opens its own sockets anywhere else.
+// another server port on every interval. The mask goes last, since the core
+// rejects a mask that opens its own sockets anywhere else (see SortUDPMasks).
 func MoveUDPHopToMask(stream map[string]any) bool {
 	udpHop := TakeUDPHop(stream)
 	ports, ok := udpHop["ports"]
@@ -58,10 +59,42 @@ func MoveUDPHopToMask(stream map[string]any) bool {
 	udp, _ := finalmask["udp"].([]any)
 	for _, mask := range udp {
 		if m, _ := mask.(map[string]any); m["type"] == "udphop" {
+			SortUDPMasks(stream)
 			return true
 		}
 	}
-	finalmask["udp"] = append([]any{map[string]any{"type": "udphop", "settings": settings}}, udp...)
+	finalmask["udp"] = append(udp, map[string]any{"type": "udphop", "settings": settings})
+	SortUDPMasks(stream)
+	return true
+}
+
+func udpMaskOrder(mask any) int {
+	m, _ := mask.(map[string]any)
+	typeName, _ := m["type"].(string)
+	switch strings.ToLower(typeName) {
+	case "udphop", "xicmp":
+		return 2
+	case "realm":
+		return 1
+	default:
+		return 0
+	}
+}
+
+// SortUDPMasks orders UDP masks so Xray-core accepts their socket layering.
+// The core reverses this list: regular masks come first, followed by Realm
+// and masks that open their own sockets.
+func SortUDPMasks(stream map[string]any) bool {
+	if stream == nil {
+		return false
+	}
+	finalmask, _ := stream["finalmask"].(map[string]any)
+	udp, ok := finalmask["udp"].([]any)
+	compare := func(a, b any) int { return udpMaskOrder(a) - udpMaskOrder(b) }
+	if !ok || slices.IsSortedFunc(udp, compare) {
+		return false
+	}
+	slices.SortStableFunc(udp, compare)
 	return true
 }
 

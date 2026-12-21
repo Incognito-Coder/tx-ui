@@ -1464,6 +1464,13 @@ class UdpMask extends XrayCommonClass {
             settings: (this.settings && Object.keys(this.settings).length > 0) ? this.settings : undefined
         };
     }
+
+    get order() {
+        const type = (this.type || '').toLowerCase();
+        if (type === 'udphop' || type === 'xicmp') return 2;
+        if (type === 'realm') return 1;
+        return 0;
+    }
 }
 UdpMask.XdnsTypes = { A: 1, CNAME: 5, TXT: 16, AAAA: 28 };
 
@@ -1699,7 +1706,7 @@ class FinalMaskStreamSettings extends XrayCommonClass {
             result.tcp = this.tcp.map(mask => mask.toJson());
         }
         if (this.udp && this.udp.length > 0) {
-            result.udp = this.udp.map(udp => udp.toJson());
+            result.udp = [...this.udp].sort((a, b) => a.order - b.order).map(udp => udp.toJson());
         }
         if (this.quicParams) {
             const qp = this.quicParams.toJson();
@@ -2274,7 +2281,8 @@ class Inbound extends XrayCommonClass {
             if (udpHop.ports) {
                 const settings = { mode: 'intervalLocal,intervalRemote', remotePorts: String(udpHop.ports) };
                 if (udpHop.interval) settings.interval = String(udpHop.interval);
-                fm.udp = [{ type: 'udphop', settings }, ...(fm.udp || [])];
+                fm.udp = [...(fm.udp || []), { type: 'udphop', settings }]
+                    .sort((a, b) => new UdpMask(a.type).order - new UdpMask(b.type).order);
             }
         }
         return Object.keys(fm).length > 0 ? fm : undefined;
