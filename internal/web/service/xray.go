@@ -404,7 +404,29 @@ func normalizeLegacyOutbounds(raw json_util.RawMessage) (json_util.RawMessage, e
 			changed = true
 		}
 		protocol, _ := outbound["protocol"].(string)
-		if protocol == "vmess" {
+		if protocol == "vless" {
+			settings, _ := outbound["settings"].(map[string]interface{})
+			if settings != nil {
+				if _, flatOutbound := settings["address"]; flatOutbound {
+					if encryption, _ := settings["encryption"].(string); encryption == "" {
+						settings["encryption"] = "none"
+						changed = true
+					}
+				} else if vnext, _ := settings["vnext"].([]interface{}); vnext != nil {
+					for _, destinationValue := range vnext {
+						destination, _ := destinationValue.(map[string]interface{})
+						users, _ := destination["users"].([]interface{})
+						for _, userValue := range users {
+							user, _ := userValue.(map[string]interface{})
+							if encryption, _ := user["encryption"].(string); encryption == "" {
+								user["encryption"] = "none"
+								changed = true
+							}
+						}
+					}
+				}
+			}
+		} else if protocol == "vmess" {
 			settings, _ := outbound["settings"].(map[string]interface{})
 			vnext, _ := settings["vnext"].([]interface{})
 			for _, destinationValue := range vnext {

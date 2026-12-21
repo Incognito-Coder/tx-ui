@@ -597,6 +597,9 @@ func (s *SubJsonService) genVnext(inbound *model.Inbound, streamSettings json_ut
 	}
 	if inbound.Protocol == model.VLESS {
 		usersData[0].Flow = client.Flow
+		if encryption == "" {
+			encryption = "none"
+		}
 		usersData[0].Encryption = encryption
 	}
 
