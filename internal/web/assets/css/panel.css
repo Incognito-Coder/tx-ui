@@ -3831,3 +3831,60 @@ html[data-theme="ultra-dark"] body.dark {
     margin-right: 0;
     margin-left: 8px;
 }
+
+/* Keep Vazirmatn text visually centered in the panel's fixed-height controls. */
+.ant-btn > span:not(.anticon) {
+    padding-top: 2px;
+    line-height: calc(1.5em - 2px) !important;
+}
+
+.ant-tag {
+    padding-block: 2px 0;
+    line-height: 18px;
+}
+
+.ant-input:not(textarea),
+.ant-calendar-picker-input,
+.ant-time-picker-input {
+    padding-top: 2px;
+    padding-bottom: 0;
+    line-height: 34px;
+}
+
+.panel-modal .ant-input:not(textarea),
+.panel-modal .ant-calendar-picker-input,
+.panel-modal .ant-time-picker-input {
+    padding-top: 2px;
+    padding-bottom: 0;
+    line-height: 36px;
+}
+
+.ant-input-number-input {
+    padding-top: 2px !important;
+    padding-bottom: 0 !important;
+    line-height: 34px !important;
+}
+
+.panel-modal .ant-input-number-input {
+    padding-top: 2px !important;
+    padding-bottom: 0 !important;
+    line-height: 36px !important;
+}
+
+.ant-select-selection--single .ant-select-selection__rendered {
+    padding-top: 2px;
+    line-height: 34px;
+}
+
+.panel-modal .ant-select-selection--single .ant-select-selection__rendered {
+    padding-top: 2px;
+    line-height: 36px;
+}
+
+#sider .ant-menu-item > span,
+#sider .ant-menu-submenu-title > span,
+#sider-drawer .ant-menu-item > span,
+#sider-drawer .ant-menu-submenu-title > span {
+    position: relative;
+    top: 1px;
+}
