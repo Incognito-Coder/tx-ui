@@ -1354,3 +1354,11 @@ presetSupport = "Dukungan / Reset Trafik"
 quickPresets = "Preset Izin Cepat"
 selectAllowedInbounds = "Pilih inbound yang diizinkan"
 viewLogs = "Lihat Log"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "IP yang dikecualikan"
+domainsExcluded = "Domain yang dikecualikan"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "Sidik jari uTLS"

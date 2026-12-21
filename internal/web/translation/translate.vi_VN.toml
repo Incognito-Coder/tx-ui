@@ -1354,3 +1354,11 @@ presetSupport = "Hỗ trợ / Đặt lại lưu lượng"
 quickPresets = "Mẫu phân quyền nhanh"
 selectAllowedInbounds = "Chọn inbound được phép"
 viewLogs = "Xem nhật ký"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "IP bị loại trừ"
+domainsExcluded = "Tên miền bị loại trừ"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "Dấu vân tay uTLS"

@@ -1354,3 +1354,11 @@ presetSupport = "Підтримка / Скидання трафіку"
 quickPresets = "Швидкі пресети дозволів"
 selectAllowedInbounds = "Виберіть дозволені підключення"
 viewLogs = "Перегляд логів"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "Виключені IP-адреси"
+domainsExcluded = "Виключені домени"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "Відбиток uTLS"

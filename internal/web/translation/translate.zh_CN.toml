@@ -1353,3 +1353,11 @@ presetSupport = "客服 / 重置流量"
 quickPresets = "快捷权限预设"
 selectAllowedInbounds = "选择允许的入站"
 viewLogs = "查看日志"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "排除的 IP"
+domainsExcluded = "排除的域名"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "uTLS 指纹"

@@ -1353,3 +1353,11 @@ presetSupport = "Поддержка / Сброс трафика"
 quickPresets = "Быстрые пресеты прав"
 selectAllowedInbounds = "Выберите разрешённые подключения"
 viewLogs = "Просмотр логов"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "Исключённые IP-адреса"
+domainsExcluded = "Исключённые домены"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "Отпечаток uTLS"

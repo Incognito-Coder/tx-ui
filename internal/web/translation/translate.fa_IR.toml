@@ -1353,3 +1353,11 @@ presetSupport = "پشتیبانی / ریست ترافیک"
 quickPresets = "پیش\u200cتنظیمات سریع مجوزها"
 selectAllowedInbounds = "انتخاب ورودی\u200cهای مجاز"
 viewLogs = "مشاهده لاگ\u200cها"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "IPهای مستثنا"
+domainsExcluded = "دامنه‌های مستثنا"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "اثر انگشت uTLS"

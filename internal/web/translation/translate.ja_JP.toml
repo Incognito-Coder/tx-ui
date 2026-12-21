@@ -1354,3 +1354,11 @@ presetSupport = "サポート / 通信量リセット"
 quickPresets = "権限プリセット"
 selectAllowedInbounds = "許可するインバウンドを選択"
 viewLogs = "ログ閲覧"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "除外 IP"
+domainsExcluded = "除外ドメイン"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "uTLS フィンガープリント"

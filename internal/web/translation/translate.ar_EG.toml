@@ -1354,3 +1354,11 @@ presetSupport = "الدعم / تصفير الترافيك"
 quickPresets = "قوالب الصلاحيات السريعة"
 selectAllowedInbounds = "اختر الاتصالات الواردة المسموحة"
 viewLogs = "عرض السجلات"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "عناوين IP المستثناة"
+domainsExcluded = "النطاقات المستثناة"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "بصمة uTLS"

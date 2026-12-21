@@ -1354,3 +1354,11 @@ presetSupport = "Destek / Trafik Sıfırlama"
 quickPresets = "Hızlı İzin Şablonları"
 selectAllowedInbounds = "İzin verilen gelenleri seçin"
 viewLogs = "Günlükleri Görüntüle"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "Hariç Tutulan IP'ler"
+domainsExcluded = "Hariç Tutulan Alan Adları"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "uTLS Parmak İzi"

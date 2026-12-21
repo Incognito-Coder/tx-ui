@@ -1354,3 +1354,11 @@ presetSupport = "Soporte / Reinicio de Tráfico"
 quickPresets = "Preajustes Rápidos de Permisos"
 selectAllowedInbounds = "Seleccionar entradas permitidas"
 viewLogs = "Ver Registros"
+
+[pages.inbounds.stream.sniffing]
+ipsExcluded = "IP excluidas"
+domainsExcluded = "Dominios excluidos"
+
+[pages.inbounds.stream.tls]
+sni = "SNI"
+uTLS = "Huella digital uTLS"
