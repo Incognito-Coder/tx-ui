@@ -24,6 +24,17 @@ func (s *XraySettingService) SaveXraySetting(newXraySettings string) error {
 	if normalizedOutbounds, nErr := normalizeLegacyOutbounds(xrayConfig.OutboundConfigs); nErr == nil {
 		xrayConfig.OutboundConfigs = normalizedOutbounds
 	}
+	for i := range xrayConfig.InboundConfigs {
+		stream := map[string]interface{}{}
+		if len(xrayConfig.InboundConfigs[i].StreamSettings) == 0 || json.Unmarshal(xrayConfig.InboundConfigs[i].StreamSettings, &stream) != nil {
+			continue
+		}
+		if NormalizeStreamSettings(stream) {
+			if normalized, mErr := json.Marshal(stream); mErr == nil {
+				xrayConfig.InboundConfigs[i].StreamSettings = json_util.RawMessage(normalized)
+			}
+		}
+	}
 	normalizedTemplate, err := json.Marshal(xrayConfig)
 	if err != nil {
 		return err

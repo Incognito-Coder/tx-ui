@@ -925,7 +925,6 @@ class TlsStreamSettings extends XrayCommonClass {
         certificates = [new TlsStreamSettings.Cert()],
         alpn = [ALPN_OPTION.H2, ALPN_OPTION.HTTP1],
         echServerKeys = '',
-        echForceQuery = 'none',
         settings = new TlsStreamSettings.Settings(),
         useSystemCA = false
     ) {
@@ -940,7 +939,6 @@ class TlsStreamSettings extends XrayCommonClass {
         this.certs = certificates;
         this.alpn = alpn;
         this.echServerKeys = echServerKeys;
-        this.echForceQuery = echForceQuery;
         this.settings = settings;
         this.useSystemCA = useSystemCA;
     }
@@ -966,7 +964,6 @@ class TlsStreamSettings extends XrayCommonClass {
             certs,
             json.alpn,
             json.echServerKeys ? json.echServerKeys.trim() : '',
-            json.echForceQuery,
             settings,
             json.useSystemCA ?? false,
         );
@@ -995,7 +992,6 @@ class TlsStreamSettings extends XrayCommonClass {
             alpn: this.alpn,
             echServerKeys: echServerKeys,
             echConfigList: echConfigList,
-            echForceQuery: this.echForceQuery,
             settings: this.settings,
             useSystemCA: this.useSystemCA ? true : undefined,
         };

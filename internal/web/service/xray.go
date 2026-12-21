@@ -298,6 +298,12 @@ func NormalizeStreamSettings(stream map[string]interface{}) bool {
 		return false
 	}
 	changed := false
+	if tlsSettings, ok := stream["tlsSettings"].(map[string]interface{}); ok {
+		if _, exists := tlsSettings["echForceQuery"]; exists {
+			delete(tlsSettings, "echForceQuery")
+			changed = true
+		}
+	}
 	if finalmask, ok := stream["finalmask"].(map[string]interface{}); ok {
 		for _, maskListKey := range []string{"tcp", "udp"} {
 			if masks, ok := finalmask[maskListKey].([]interface{}); ok {
