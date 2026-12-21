@@ -442,18 +442,33 @@ class GrpcStreamSettings extends XrayCommonClass {
         serviceName = "",
         authority = "",
         multiMode = false,
+        userAgent = "",
+        idleTimeout = 0,
+        healthCheckTimeout = 0,
+        permitWithoutStream = false,
+        initialWindowsSize = 0,
     ) {
         super();
         this.serviceName = serviceName;
         this.authority = authority;
         this.multiMode = multiMode;
+        this.userAgent = userAgent;
+        this.idleTimeout = idleTimeout;
+        this.healthCheckTimeout = healthCheckTimeout;
+        this.permitWithoutStream = permitWithoutStream;
+        this.initialWindowsSize = initialWindowsSize;
     }
 
     static fromJson(json = {}) {
         return new GrpcStreamSettings(
             json.serviceName,
             json.authority,
-            json.multiMode
+            json.multiMode,
+            json.user_agent,
+            json.idle_timeout,
+            json.health_check_timeout,
+            json.permit_without_stream,
+            json.initial_windows_size,
         );
     }
 
@@ -465,6 +480,11 @@ class GrpcStreamSettings extends XrayCommonClass {
         if (this.authority && this.authority.length > 0) {
             obj.authority = this.authority;
         }
+        obj.user_agent = this.userAgent || undefined;
+        obj.idle_timeout = this.idleTimeout || undefined;
+        obj.health_check_timeout = this.healthCheckTimeout || undefined;
+        obj.permit_without_stream = this.permitWithoutStream || undefined;
+        obj.initial_windows_size = this.initialWindowsSize || undefined;
         return obj;
     }
 }
@@ -772,6 +792,13 @@ class XDriveStreamSettings extends XrayCommonClass {
         s3Region = '',
         s3Bucket = '',
         s3PathStyle = true,
+        xmux = undefined,
+        serviceTls = false,
+        serviceServerName = '',
+        serviceFingerprint = '',
+        serviceAlpn = [],
+        frontAddress = '',
+        frontPort = 0,
     ) {
         super();
         this.remoteFolder = remoteFolder;
@@ -790,6 +817,13 @@ class XDriveStreamSettings extends XrayCommonClass {
         this.s3Region = s3Region;
         this.s3Bucket = s3Bucket;
         this.s3PathStyle = s3PathStyle;
+        this.xmux = xmux;
+        this.serviceTls = serviceTls;
+        this.serviceServerName = serviceServerName;
+        this.serviceFingerprint = serviceFingerprint;
+        this.serviceAlpn = serviceAlpn;
+        this.frontAddress = frontAddress;
+        this.frontPort = frontPort;
     }
 
     static fromJson(json = {}) {
@@ -820,6 +854,13 @@ class XDriveStreamSettings extends XrayCommonClass {
             json.s3?.region ?? '',
             json.s3?.bucket ?? '',
             json.s3?.pathStyle ?? true,
+            json.xmux,
+            json.serviceTls ?? false,
+            json.serviceServerName ?? '',
+            json.serviceFingerprint ?? '',
+            json.serviceAlpn ?? [],
+            json.frontAddress ?? '',
+            json.frontPort ?? 0,
         );
     }
 
@@ -848,6 +889,14 @@ class XDriveStreamSettings extends XrayCommonClass {
                 pathStyle: this.s3PathStyle ?? true,
             };
         }
+        let xmux = undefined;
+        if (this.xmux) {
+            xmux = {};
+            for (const key of ['maxConcurrency', 'maxConnections', 'cMaxReuseTimes', 'hMaxRequestTimes', 'hMaxReusableSecs', 'hKeepAlivePeriod']) {
+                if (this.xmux[key] !== undefined && this.xmux[key] !== '') xmux[key] = this.xmux[key];
+            }
+            if (Object.keys(xmux).length === 0) xmux = undefined;
+        }
         return {
             remoteFolder: this.remoteFolder || undefined,
             service: this.service,
@@ -862,8 +911,40 @@ class XDriveStreamSettings extends XrayCommonClass {
             holeTimeoutMs: this.holeTimeoutMs ? parseInt(this.holeTimeoutMs) : undefined,
             template: template,
             s3: s3,
+            xmux: xmux,
         };
     }
+
+    streamKeys() {
+        const keys = {};
+        if (this.serviceTls) {
+            keys.security = 'tls';
+            keys.tlsSettings = {
+                serverName: this.serviceServerName || undefined,
+                fingerprint: this.serviceFingerprint || undefined,
+                alpn: this.serviceAlpn.length > 0 ? this.serviceAlpn : undefined,
+            };
+        }
+        if (this.frontAddress) keys.address = this.frontAddress;
+        if (this.frontAddress && this.frontPort) keys.port = this.frontPort;
+        return keys;
+    }
+
+    readStreamKeys(json = {}) {
+        if (json.security === 'tls') {
+            const tls = json.tlsSettings || {};
+            this.serviceTls = true;
+            this.serviceServerName = tls.serverName || '';
+            this.serviceFingerprint = tls.fingerprint || '';
+            this.serviceAlpn = Array.isArray(tls.alpn) ? tls.alpn : [];
+        }
+        this.frontAddress = json.address || '';
+        this.frontPort = json.port || 0;
+        return this;
+    }
+
+    get enableXmux() { return this.xmux !== undefined; }
+    set enableXmux(value) { this.xmux = value ? (this.xmux || {}) : undefined; }
 }
 
 class HysteriaMasquerade extends XrayCommonClass {
@@ -1834,7 +1915,7 @@ class StreamSettings extends XrayCommonClass {
             xHTTPStreamSettings.fromJson(json.xhttpSettings || json.splithttpSettings),
             HysteriaStreamSettings.fromJson(json.hysteriaSettings),
             MasqueStreamSettings.fromJson(json.masqueSettings),
-            XDriveStreamSettings.fromJson(json.xdriveSettings),
+            XDriveStreamSettings.fromJson(json.xdriveSettings).readStreamKeys(json.network === 'xdrive' ? json : {}),
             FinalMaskStreamSettings.fromJson(json.finalmask),
             SockoptStreamSettings.fromJson(json.sockopt),
         );
@@ -1876,6 +1957,17 @@ class StreamSettings extends XrayCommonClass {
         const hasUdp = this.finalmask.udp && this.finalmask.udp.length > 0;
         const hasQuic = this.finalmask.quicParams && !!this.finalmask.quicParams.toJson();
         const finalMaskEnabled = hasTcp || hasUdp || hasQuic;
+        if (network === 'xdrive') {
+            return {
+                network: network,
+                security: 'none',
+                externalProxy: this.externalProxy && this.externalProxy.map(ep => ep instanceof ExternalProxy ? ep.toJson() : ep),
+                xdriveSettings: this.xdrive.toJson(),
+                finalmask: finalMaskEnabled ? this.finalmask.toJson() : undefined,
+                sockopt: this.sockopt != undefined ? this.sockopt.toJson() : undefined,
+                ...this.xdrive.streamKeys(),
+            };
+        }
         return {
             network: network,
             security: this.security,

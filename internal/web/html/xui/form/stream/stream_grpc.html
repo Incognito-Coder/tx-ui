@@ -9,5 +9,10 @@
     <a-form-item label="Multi Mode">
         <a-switch v-model="inbound.stream.grpc.multiMode"></a-switch>
     </a-form-item>
+    <a-form-item label="User Agent"><a-input v-model.trim="inbound.stream.grpc.userAgent"></a-input></a-form-item>
+    <a-form-item label="Idle Timeout (seconds)"><a-input-number :min="0" v-model.number="inbound.stream.grpc.idleTimeout"></a-input-number></a-form-item>
+    <a-form-item label="Health Check Timeout (seconds)"><a-input-number :min="0" v-model.number="inbound.stream.grpc.healthCheckTimeout"></a-input-number></a-form-item>
+    <a-form-item label="Permit Without Stream"><a-switch v-model="inbound.stream.grpc.permitWithoutStream"></a-switch></a-form-item>
+    <a-form-item label="Initial Window Size"><a-input-number :min="0" v-model.number="inbound.stream.grpc.initialWindowsSize"></a-input-number></a-form-item>
 </a-form>
 {{end}}

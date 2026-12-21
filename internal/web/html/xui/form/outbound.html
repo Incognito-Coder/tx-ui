@@ -346,6 +346,21 @@
                         <a-input v-model.trim="outbound.settings.pass"></a-input>
                     </a-form-item>
                 </template>
+                <template v-if="outbound.protocol === Protocols.HTTP">
+                    <a-form-item label="Request Headers">
+                        <a-button icon="plus" size="small" @click="outbound.settings.addHeader()"></a-button>
+                    </a-form-item>
+                    <a-form-item :wrapper-col="{ span: 24 }" v-if="outbound.settings.headers.length > 0">
+                        <a-input-group compact v-for="(header, index) in outbound.settings.headers">
+                            <a-input style="width: 50%" v-model.trim="header.name" placeholder="Name">
+                                <template slot="addonBefore" style="margin: 0;">[[ index+1 ]]</template>
+                            </a-input>
+                            <a-input style="width: 50%" v-model.trim="header.value" placeholder="Value">
+                                <a-button slot="addonAfter" size="small" @click="outbound.settings.removeHeader(index)">-</a-button>
+                            </a-input>
+                        </a-input-group>
+                    </a-form-item>
+                </template>
 
                 <!-- trojan/shadowsocks -->
                 <template v-if="[Protocols.Trojan, Protocols.Shadowsocks].includes(outbound.protocol)">
@@ -463,6 +478,19 @@
                     <a-form-item label='Heartbeat Period'>
                         <a-input-number :min="0" v-model.number="outbound.stream.ws.heartbeatPeriod"></a-input-number>
                     </a-form-item>
+                    <a-form-item label="Request Headers">
+                        <a-button icon="plus" size="small" @click="outbound.stream.ws.addHeader()"></a-button>
+                    </a-form-item>
+                    <a-form-item :wrapper-col="{ span: 24 }" v-if="outbound.stream.ws.headers.length > 0">
+                        <a-input-group compact v-for="(header, index) in outbound.stream.ws.headers">
+                            <a-input style="width: 50%" v-model.trim="header.name" placeholder="Name">
+                                <template slot="addonBefore" style="margin: 0;">[[ index+1 ]]</template>
+                            </a-input>
+                            <a-input style="width: 50%" v-model.trim="header.value" placeholder="Value">
+                                <a-button slot="addonAfter" size="small" @click="outbound.stream.ws.removeHeader(index)">-</a-button>
+                            </a-input>
+                        </a-input-group>
+                    </a-form-item>
                 </template>
 
                 <!-- grpc -->
@@ -476,6 +504,11 @@
                     <a-form-item label='Multi Mode'>
                         <a-switch v-model="outbound.stream.grpc.multiMode"></a-switch>
                     </a-form-item>
+                    <a-form-item label="User Agent"><a-input v-model.trim="outbound.stream.grpc.userAgent"></a-input></a-form-item>
+                    <a-form-item label="Idle Timeout (seconds)"><a-input-number :min="0" v-model.number="outbound.stream.grpc.idleTimeout"></a-input-number></a-form-item>
+                    <a-form-item label="Health Check Timeout (seconds)"><a-input-number :min="0" v-model.number="outbound.stream.grpc.healthCheckTimeout"></a-input-number></a-form-item>
+                    <a-form-item label="Permit Without Stream"><a-switch v-model="outbound.stream.grpc.permitWithoutStream"></a-switch></a-form-item>
+                    <a-form-item label="Initial Window Size"><a-input-number :min="0" v-model.number="outbound.stream.grpc.initialWindowsSize"></a-input-number></a-form-item>
                 </template>
 
                 <!-- httpupgrade -->
@@ -485,6 +518,19 @@
                     </a-form-item>
                     <a-form-item label='{{ i18n "path" }}'>
                         <a-input v-model.trim="outbound.stream.httpupgrade.path"></a-input>
+                    </a-form-item>
+                    <a-form-item label="Request Headers">
+                        <a-button icon="plus" size="small" @click="outbound.stream.httpupgrade.addHeader()"></a-button>
+                    </a-form-item>
+                    <a-form-item :wrapper-col="{ span: 24 }" v-if="outbound.stream.httpupgrade.headers.length > 0">
+                        <a-input-group compact v-for="(header, index) in outbound.stream.httpupgrade.headers">
+                            <a-input style="width: 50%" v-model.trim="header.name" placeholder="Name">
+                                <template slot="addonBefore" style="margin: 0;">[[ index+1 ]]</template>
+                            </a-input>
+                            <a-input style="width: 50%" v-model.trim="header.value" placeholder="Value">
+                                <a-button slot="addonAfter" size="small" @click="outbound.stream.httpupgrade.removeHeader(index)">-</a-button>
+                            </a-input>
+                        </a-input-group>
                     </a-form-item>
                 </template>
 
@@ -522,6 +568,15 @@
                     </a-form-item>
                     <a-form-item label="Session ID Length" v-if="outbound.stream.xhttp.sessionIDTable">
                         <a-input v-model.trim="outbound.stream.xhttp.sessionIDLength" placeholder="16-32"></a-input>
+                    </a-form-item>
+                    <a-form-item label="Padding Placement">
+                        <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="outbound.stream.xhttp.xPaddingPlacement">
+                            <a-select-option value>Default (queryInHeader)</a-select-option>
+                            <a-select-option value="queryInHeader">queryInHeader</a-select-option>
+                            <a-select-option value="header">header</a-select-option>
+                            <a-select-option value="cookie">cookie</a-select-option>
+                            <a-select-option value="query">query</a-select-option>
+                        </a-select>
                     </a-form-item>
                     <a-form-item label="No gRPC Header"
                         v-if="outbound.stream.xhttp.mode === 'stream-up' || outbound.stream.xhttp.mode === 'stream-one'">
@@ -731,6 +786,23 @@
                     <a-form-item label='{{ i18n "pages.xray.xdrive.holeTimeoutMs" }}'>
                         <a-input-number :min="0" placeholder="0" v-model.number="outbound.stream.xdrive.holeTimeoutMs"></a-input-number>
                     </a-form-item>
+                    <a-form-item label="Storage Front Address">
+                        <a-input v-model.trim="outbound.stream.xdrive.frontAddress" placeholder="142.250.0.0"></a-input>
+                    </a-form-item>
+                    <a-form-item label="Storage Front Port" v-if="outbound.stream.xdrive.frontAddress">
+                        <a-input-number :min="1" :max="65535" v-model.number="outbound.stream.xdrive.frontPort" placeholder="443"></a-input-number>
+                    </a-form-item>
+                    <a-form-item label="X-Mux">
+                        <a-switch v-model="outbound.stream.xdrive.enableXmux"></a-switch>
+                    </a-form-item>
+                    <template v-if="outbound.stream.xdrive.enableXmux">
+                        <a-form-item label="Max Concurrency"><a-input v-model="outbound.stream.xdrive.xmux.maxConcurrency"></a-input></a-form-item>
+                        <a-form-item label="Max Connections"><a-input v-model="outbound.stream.xdrive.xmux.maxConnections"></a-input></a-form-item>
+                        <a-form-item label="Max Reuse Times"><a-input v-model="outbound.stream.xdrive.xmux.cMaxReuseTimes"></a-input></a-form-item>
+                        <a-form-item label="Max Request Times"><a-input v-model="outbound.stream.xdrive.xmux.hMaxRequestTimes"></a-input></a-form-item>
+                        <a-form-item label="Max Reusable Seconds"><a-input v-model="outbound.stream.xdrive.xmux.hMaxReusableSecs"></a-input></a-form-item>
+                        <a-form-item label="Keep Alive Period"><a-input-number :min="0" v-model.number="outbound.stream.xdrive.xmux.hKeepAlivePeriod"></a-input-number></a-form-item>
+                    </template>
                 </template>
             </template>
 
