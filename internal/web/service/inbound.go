@@ -2928,6 +2928,9 @@ func (s *InboundService) HotReloadInboundByTag(tag string, txs ...*gorm.DB) erro
 	if err != nil {
 		return err
 	}
+	if inboundConfig == nil {
+		return s.xrayApi.DelInbound(tag)
+	}
 	inboundJson, err := json.MarshalIndent(inboundConfig, "", "  ")
 	if err != nil {
 		return err
@@ -3337,6 +3340,10 @@ func (s *InboundService) BuildInboundConfig(inbound *model.Inbound, txs ...*gorm
 								delete(cMap, "method")
 							}
 						}
+					}
+					if clients, ok := settings["clients"].([]interface{}); !ok || len(clients) == 0 {
+						logger.Infof("inbound %s left out: no enabled Shadowsocks 2022 users", inbound.Tag)
+						return nil, nil
 					}
 				} else {
 					// 3. Traditional Shadowsocks (aes-128-gcm, aes-256-gcm, chacha20-ietf-poly1305, etc.)

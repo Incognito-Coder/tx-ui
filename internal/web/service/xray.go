@@ -187,6 +187,9 @@ func (s *XrayService) buildXrayConfigForTarget(nodeId int, templateConfig string
 			logger.Warningf("GetXrayConfig(node=%d): BuildInboundConfig failed for inbound %d: %v", nodeId, inbound.Id, err)
 			continue
 		}
+		if inboundConfig == nil {
+			continue
+		}
 		xrayConfig.InboundConfigs = append(xrayConfig.InboundConfigs, *inboundConfig)
 	}
 
