@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **TLS, REALITY & Transport Handling**: Keep valid TLS and REALITY defaults, accept TLS handshakes without SNI when the panel domain is an IP, add ECH config lists to share links and Hysteria 2 certificate pins, omit unsupported ECH force-query values from subscription output, and preserve form settings that do not have dedicated fields.
 - **Runtime & Routing Reliability**: Keep active clients online through traffic resets, normalize live VLESS user updates, share probe results across balancers, clear stale flow and mux values, and avoid exposing a Shadowsocks 2022 server key when every multi-user client is disabled.
 - **Link & Host Validation**: Correct mKCP, SIP002, Trojan, Hysteria 2, and other legacy proxy-link imports; parse brutal bandwidth units accurately; and normalize IP domains during host validation.
+- **Backup Restore & Xray Restart Handling**: Redirect to the restored panel base path after a database import and restart Xray once around the import, reporting startup failures.
+- **Persian/Arabic Text Alignment**: Adjust vertical padding and line heights for Vazirmatn text in panel buttons, tags, inputs, selects, and sidebar labels.
 
 ### 🚀 Features & Enhancements
 - **Outbound and Finalmask Support**: Add DNS outbound rules, loopback sniffing, dial socket options, WireGuard UDP masks, and the supported finalmask ordering; write Trojan, Shadowsocks, SOCKS, and HTTP outbounds in flat core format while continuing to read legacy settings.
