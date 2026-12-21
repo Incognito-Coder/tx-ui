@@ -1920,6 +1920,7 @@ class Outbound extends CommonClass {
 
         stream.finalmask = FinalMaskStreamSettings.fromShareParam(urlParams.get('fm'))
             ?? FinalMaskStreamSettings.fromLinkParams(urlParams);
+        stream.tls = TlsStreamSettings.fromLinkParams(urlParams, ['h3'], 'pinSHA256');
 
         // Create settings
         let settings = new Outbound.HysteriaSettings(address, port, 2);
