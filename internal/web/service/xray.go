@@ -404,7 +404,31 @@ func normalizeLegacyOutbounds(raw json_util.RawMessage) (json_util.RawMessage, e
 			changed = true
 		}
 		protocol, _ := outbound["protocol"].(string)
-		if protocol == "vless" {
+		if protocol == "trojan" || protocol == "shadowsocks" || protocol == "socks" || protocol == "http" {
+			settings, _ := outbound["settings"].(map[string]interface{})
+			if settings != nil {
+				if servers, ok := settings["servers"].([]interface{}); ok {
+					delete(settings, "servers")
+					if len(servers) > 0 {
+						server, _ := servers[0].(map[string]interface{})
+						users, _ := server["users"].([]interface{})
+						if len(users) > 0 {
+							if user, ok := users[0].(map[string]interface{}); ok {
+								for key, value := range user {
+									settings[key] = value
+								}
+							}
+						}
+						for key, value := range server {
+							if key != "users" {
+								settings[key] = value
+							}
+						}
+					}
+					changed = true
+				}
+			}
+		} else if protocol == "vless" {
 			settings, _ := outbound["settings"].(map[string]interface{})
 			if settings != nil {
 				if _, flatOutbound := settings["address"]; flatOutbound {
