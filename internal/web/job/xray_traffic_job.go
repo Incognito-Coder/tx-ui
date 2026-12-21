@@ -29,7 +29,6 @@ func (j *XrayTrafficJob) Run() {
 		return
 	}
 	if len(traffics) == 0 && len(clientTraffics) == 0 {
-		j.xrayService.ClearOnlineClients()
 		if !j.lastIdleSweep.IsZero() && time.Since(j.lastIdleSweep) < 15*time.Second {
 			service.UnlockTrafficPersist()
 			return

@@ -475,6 +475,7 @@ func (s *XrayService) GetXrayTraffic() ([]*xray.Traffic, []*xray.ClientTraffic, 
 }
 
 func (s *XrayService) ClearOnlineClients() {
+	clearOnlineActivity()
 	if p != nil {
 		p.SetOnlineClients(nil)
 	}
@@ -499,7 +500,10 @@ func (s *XrayService) RestartXray(isForce bool) error {
 			logger.Debug("It does not need to restart Xray")
 			return nil
 		}
+		s.ClearOnlineClients()
 		p.Stop()
+	} else {
+		s.ClearOnlineClients()
 	}
 
 	p = xray.NewProcess(xrayConfig)
@@ -553,6 +557,7 @@ func (s *XrayService) RollbackToLastWorkingConfig() error {
 	if !xray.HasLastWorkingConfig() {
 		return errors.New("no last working config.json backup exists")
 	}
+	s.ClearOnlineClients()
 
 	if p != nil && p.IsRunning() {
 		p.Stop()
@@ -620,6 +625,7 @@ func (s *XrayService) StopXray() error {
 	closeSharedTrafficAPILocked()
 	sharedTrafficAPIMu.Unlock()
 	logger.Debug("Attempting to stop Xray...")
+	s.ClearOnlineClients()
 	if p != nil && p.IsRunning() {
 		return p.Stop()
 	}

@@ -2237,16 +2237,18 @@ func (s *InboundService) addInboundTraffic(tx *gorm.DB, traffics []*xray.Traffic
 }
 
 func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTraffic, updateLocalOnline bool) (err error) {
+	activeEmails := make([]string, 0, len(traffics))
+	for _, traffic := range traffics {
+		if traffic.Email != "" && traffic.Up+traffic.Down > 0 {
+			activeEmails = append(activeEmails, traffic.Email)
+		}
+	}
 	if len(traffics) == 0 {
-		// Empty onlineUsers
 		if updateLocalOnline && p != nil {
-			p.SetOnlineClients(nil)
+			p.SetOnlineClients(retainRecentlyActiveClients(nil, time.Now()))
 		}
 		return nil
 	}
-
-	var onlineClients []string
-	onlineClientsSet := make(map[string]struct{}, len(traffics))
 
 	emailsSet := make(map[string]struct{}, len(traffics))
 	for _, traffic := range traffics {
@@ -2269,6 +2271,9 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 
 	// Avoid empty slice error
 	if len(dbClientTraffics) == 0 {
+		if updateLocalOnline && p != nil {
+			p.SetOnlineClients(retainRecentlyActiveClients(activeEmails, time.Now()))
+		}
 		return nil
 	}
 
@@ -2298,9 +2303,6 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 			dbClientTraffics[index].Down += traffic.Down
 		}
 
-		if traffic.Up+traffic.Down > 0 {
-			onlineClientsSet[traffic.Email] = struct{}{}
-		}
 	}
 
 	// Compute max Up and Down for each node client so counters stay synchronized and accurate
@@ -2346,13 +2348,9 @@ func (s *InboundService) addClientTraffic(tx *gorm.DB, traffics []*xray.ClientTr
 		}
 	}
 
-	for email := range onlineClientsSet {
-		onlineClients = append(onlineClients, email)
-	}
-
 	// Publish online clients for local Xray only when sourced locally
 	if updateLocalOnline && p != nil {
-		p.SetOnlineClients(onlineClients)
+		p.SetOnlineClients(retainRecentlyActiveClients(activeEmails, time.Now()))
 	}
 
 	// Sync traffic for clients with same subId
