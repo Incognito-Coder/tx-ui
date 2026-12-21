@@ -358,6 +358,12 @@ func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, boo
 			return inbound, false, err
 		}
 	}
+	if err = normalizeInboundStreamSettings(inbound); err != nil {
+		return inbound, false, err
+	}
+	if err = checkInboundForCore(inbound); err != nil {
+		return inbound, false, err
+	}
 
 	clients, err := s.GetClients(inbound)
 	if err != nil {
@@ -673,6 +679,12 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 		if err = s.normalizeAmneziaWGSettings(inbound, oldInbound.Settings); err != nil {
 			return inbound, false, err
 		}
+	}
+	if err = normalizeInboundStreamSettings(inbound); err != nil {
+		return inbound, false, err
+	}
+	if err = checkInboundForCore(inbound); err != nil {
+		return inbound, false, err
 	}
 
 	tag := oldInbound.Tag
@@ -3426,6 +3438,33 @@ func (s *InboundService) BuildInboundConfig(inbound *model.Inbound, txs ...*gorm
 	}
 
 	return inbound.GenXrayInboundConfig(), nil
+}
+
+func normalizeInboundStreamSettings(inbound *model.Inbound) error {
+	if inbound == nil || strings.TrimSpace(inbound.StreamSettings) == "" {
+		return nil
+	}
+	var stream map[string]interface{}
+	if err := json.Unmarshal([]byte(inbound.StreamSettings), &stream); err != nil {
+		return err
+	}
+	NormalizeStreamSettings(stream)
+	normalized, err := json.Marshal(stream)
+	if err != nil {
+		return err
+	}
+	inbound.StreamSettings = string(normalized)
+	return nil
+}
+
+func checkInboundForCore(inbound *model.Inbound) error {
+	if inbound == nil {
+		return common.NewError("nil inbound")
+	}
+	if inbound.Protocol == model.MTProto || inbound.Protocol == model.AmneziaWG {
+		return nil
+	}
+	return xray.CheckInboundForCore(inbound.GenXrayInboundConfig())
 }
 
 func (s *InboundService) GetInboundTags() (string, error) {

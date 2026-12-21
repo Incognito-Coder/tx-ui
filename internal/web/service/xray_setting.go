@@ -24,6 +24,13 @@ func (s *XraySettingService) SaveXraySetting(newXraySettings string) error {
 	if normalizedOutbounds, nErr := normalizeLegacyOutbounds(xrayConfig.OutboundConfigs); nErr == nil {
 		xrayConfig.OutboundConfigs = normalizedOutbounds
 	}
+	normalizedTemplate, err := json.Marshal(xrayConfig)
+	if err != nil {
+		return err
+	}
+	if err := xray.CheckTemplateForCore(normalizedTemplate); err != nil {
+		return err
+	}
 	return s.ensureLocalLogFile(xrayConfig, true)
 }
 
