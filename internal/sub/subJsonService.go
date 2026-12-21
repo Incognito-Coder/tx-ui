@@ -534,11 +534,6 @@ func (s *SubJsonService) tlsData(tData map[string]interface{}) map[string]interf
 	} else if echConfigList, ok := tData["echConfigList"].(string); ok && strings.TrimSpace(echConfigList) != "" {
 		tlsData["echConfigList"] = strings.TrimSpace(echConfigList)
 	}
-	if echForceQuery, ok := tlsClientSettings["echForceQuery"].(string); ok && strings.TrimSpace(echForceQuery) != "" && echForceQuery != "none" {
-		tlsData["echForceQuery"] = strings.TrimSpace(echForceQuery)
-	} else if echForceQuery, ok := tData["echForceQuery"].(string); ok && strings.TrimSpace(echForceQuery) != "" && echForceQuery != "none" {
-		tlsData["echForceQuery"] = strings.TrimSpace(echForceQuery)
-	}
 	return tlsData
 }
 
