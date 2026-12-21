@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### 🐛 Bug Fixes & Improvements
-- **Xray Config Compatibility & Validation**: Validate inbound, outbound, routing, and template settings with Xray-core before saving; preserve geodata and version settings; remove unsupported TLS, ECH, XHTTP, and finalmask values; supply the core's defaults for VLESS encryption and raw VMess TCP headers; and normalize legacy DNS and proxy outbound formats when building configs.
+- **Xray Config Compatibility & Validation**: Require Xray-core v26.11.9 or later; validate inbound, outbound, routing, and template settings with Xray-core before saving; preserve geodata and version settings; remove unsupported TLS, ECH, XHTTP, and finalmask values; supply the core's defaults for VLESS encryption and raw VMess TCP headers; and normalize legacy DNS and proxy outbound formats when building configs.
 - **TLS, REALITY & Transport Handling**: Keep valid TLS and REALITY defaults, accept TLS handshakes without SNI when the panel domain is an IP, add ECH config lists to share links and Hysteria 2 certificate pins, omit unsupported ECH force-query values from subscription output, and preserve form settings that do not have dedicated fields.
 - **Runtime & Routing Reliability**: Keep active clients online through traffic resets, normalize live VLESS user updates, share probe results across balancers, clear stale flow and mux values, and avoid exposing a Shadowsocks 2022 server key when every multi-user client is disabled.
 - **Link & Host Validation**: Correct mKCP, SIP002, Trojan, Hysteria 2, and other legacy proxy-link imports; parse brutal bandwidth units accurately; and normalize IP domains during host validation.

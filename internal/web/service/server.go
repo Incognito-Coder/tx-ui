@@ -172,6 +172,21 @@ type Release struct {
 	Prerelease bool   `json:"prerelease"`
 }
 
+const minSupportedXrayVersion = "26.11.9"
+
+func validateXrayVersion(rawVersion string) error {
+	versionTag := strings.TrimSpace(strings.TrimPrefix(rawVersion, "v"))
+	requested, err := version.NewVersion(versionTag)
+	if err != nil {
+		return fmt.Errorf("invalid Xray-core version %q", rawVersion)
+	}
+	minimum, _ := version.NewVersion(minSupportedXrayVersion)
+	if requested.LessThan(minimum) {
+		return fmt.Errorf("Xray-core version %q is below the minimum supported version v%s", rawVersion, minSupportedXrayVersion)
+	}
+	return nil
+}
+
 type ServerService struct {
 	xrayService    XrayService
 	inboundService InboundService
@@ -563,21 +578,7 @@ func (s *ServerService) GetXrayVersions() ([]string, error) {
 
 	var versions []string
 	for _, release := range releases {
-		if release.Draft {
-			continue
-		}
-		tagVersion := strings.TrimPrefix(release.TagName, "v")
-		tagParts := strings.Split(tagVersion, ".")
-		if len(tagParts) < 2 {
-			continue
-		}
-
-		major, err1 := strconv.Atoi(tagParts[0])
-		if err1 != nil {
-			continue
-		}
-
-		if major >= 1 {
+		if !release.Draft && validateXrayVersion(release.TagName) == nil {
 			versions = append(versions, release.TagName)
 		}
 	}
@@ -683,6 +684,9 @@ func (s *ServerService) downloadXRay(version string) (string, error) {
 }
 
 func (s *ServerService) UpdateXray(version string) error {
+	if err := validateXrayVersion(version); err != nil {
+		return err
+	}
 	if err := s.StopXrayService(); err != nil {
 		logger.Warning("failed to stop xray before update:", err)
 	}
