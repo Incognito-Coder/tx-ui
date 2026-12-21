@@ -978,7 +978,11 @@ func BuildClientUserMap(inbound *model.Inbound, client *model.Client) (map[strin
 		psk = client.Psk
 	}
 
-	return map[string]interface{}{
+	flow := client.Flow
+	if flow == "xtls-rprx-vision-udp443" {
+		flow = "xtls-rprx-vision"
+	}
+	user := map[string]interface{}{
 		"email":        client.Email,
 		"id":           client.ID,
 		"publicKey":    client.PublicKey,
@@ -989,11 +993,20 @@ func BuildClientUserMap(inbound *model.Inbound, client *model.Client) (map[strin
 		"keepAlive":    strconv.Itoa(client.KeepAlive),
 		"auth":         client.Auth,
 		"security":     client.Security,
-		"flow":         client.Flow,
+		"flow":         flow,
 		"password":     pwd,
 		"pass":         pass,
 		"cipher":       cipher,
-	}, true
+	}
+	if inbound.Protocol == model.VLESS && client.Reverse != nil && client.Reverse.Tag != "" {
+		reverse := map[string]interface{}{"tag": client.Reverse.Tag}
+		var sniffing map[string]interface{}
+		if json.Unmarshal([]byte(client.Reverse.Sniffing), &sniffing) == nil && len(sniffing) > 0 {
+			reverse["sniffing"] = sniffing
+		}
+		user["reverse"] = reverse
+	}
+	return user, true
 }
 
 // BuildNodeClientXrayMap builds an Xray HandlerService user map from a NodeClient linked to an inbound.
@@ -1066,8 +1079,11 @@ func BuildNodeClientXrayMap(inbound *model.Inbound, nc *model.NodeClient, flow s
 	if clientFlow == "" {
 		clientFlow = nc.Flow
 	}
+	if clientFlow == "xtls-rprx-vision-udp443" {
+		clientFlow = "xtls-rprx-vision"
+	}
 
-	return map[string]interface{}{
+	user := map[string]interface{}{
 		"email":        nc.Email,
 		"id":           nc.UUID,
 		"publicKey":    nc.PublicKey,
@@ -1080,7 +1096,22 @@ func BuildNodeClientXrayMap(inbound *model.Inbound, nc *model.NodeClient, flow s
 		"flow":         clientFlow,
 		"password":     password,
 		"cipher":       cipher,
-	}, true
+	}
+	if inbound.Protocol == model.VLESS {
+		if rawClients, ok := settings["clients"].([]interface{}); ok {
+			for _, rawClient := range rawClients {
+				storedClient, _ := rawClient.(map[string]interface{})
+				if email, _ := storedClient["email"].(string); !strings.EqualFold(email, nc.Email) {
+					continue
+				}
+				if reverse, ok := storedClient["reverse"].(map[string]interface{}); ok && reverse["tag"] != "" {
+					user["reverse"] = reverse
+				}
+				break
+			}
+		}
+	}
+	return user, true
 }
 
 func (h *HotSyncSession) AddNodeClient(inbound *model.Inbound, nc *model.NodeClient, flow string, dbs ...*gorm.DB) {

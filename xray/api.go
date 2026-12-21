@@ -25,9 +25,9 @@ import (
 	"github.com/xtls/xray-core/proxy/vless"
 	"github.com/xtls/xray-core/proxy/vmess"
 	wireguardProxy "github.com/xtls/xray-core/proxy/wireguard"
-	wgutil "x-ui/internal/util/wireguard"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	wgutil "x-ui/internal/util/wireguard"
 )
 
 var (
@@ -173,10 +173,28 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]in
 			Id: safeGetString(user, "id"),
 		})
 	case "vless":
-		account = serial.ToTypedMessage(&vless.Account{
-			Id:   safeGetString(user, "id"),
-			Flow: safeGetString(user, "flow"),
-		})
+		flow := safeGetString(user, "flow")
+		if flow == "xtls-rprx-vision-udp443" {
+			flow = "xtls-rprx-vision"
+		}
+		vlessAccount := &vless.Account{Id: safeGetString(user, "id"), Flow: flow}
+		if reverse, ok := user["reverse"]; ok && reverse != nil {
+			raw, err := json.Marshal(reverse)
+			if err != nil {
+				return err
+			}
+			reverseConfig := new(conf.VLessReverseConfig)
+			if err := json.Unmarshal(raw, reverseConfig); err != nil {
+				return err
+			}
+			if reverseConfig.Tag != "" {
+				vlessAccount.Reverse, err = reverseConfig.Build()
+				if err != nil {
+					return err
+				}
+			}
+		}
+		account = serial.ToTypedMessage(vlessAccount)
 	case "trojan":
 		account = serial.ToTypedMessage(&trojan.Account{
 			Password: safeGetString(user, "password"),

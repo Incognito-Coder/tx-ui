@@ -2758,14 +2758,10 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, hs *HotSyncSession) (bool
 					}
 					if !traffic.Enable {
 						traffics[traffic_index].Enable = true
-						userCopy := make(map[string]interface{}, len(c)+1)
-						for k, v := range c {
-							userCopy[k] = v
-						}
-						if inbounds[inbound_index].Protocol == model.Shadowsocks || inbounds[inbound_index].Protocol == "shadowsocks" {
-							if m, ok := settings["method"].(string); ok {
-								userCopy["cipher"] = m
-							}
+						storedClient := clientOf(c)
+						userCopy, ok := BuildClientUserMap(inbounds[inbound_index], storedClient)
+						if !ok {
+							continue
 						}
 						clientsToAdd = append(clientsToAdd,
 							struct {
@@ -2812,6 +2808,14 @@ func (s *InboundService) autoRenewClients(tx *gorm.DB, hs *HotSyncSession) (bool
 	}
 
 	return false, int64(len(traffics)), nil
+}
+
+func clientOf(raw map[string]interface{}) *model.Client {
+	client := &model.Client{}
+	if data, err := json.Marshal(raw); err == nil {
+		_ = json.Unmarshal(data, client)
+	}
+	return client
 }
 
 func (s *InboundService) disableInvalidInbounds(tx *gorm.DB, hs *HotSyncSession) (bool, int64, error) {
