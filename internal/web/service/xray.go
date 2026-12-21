@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -404,7 +405,47 @@ func normalizeLegacyOutbounds(raw json_util.RawMessage) (json_util.RawMessage, e
 			changed = true
 		}
 		protocol, _ := outbound["protocol"].(string)
-		if protocol == "trojan" || protocol == "shadowsocks" || protocol == "socks" || protocol == "http" {
+		if protocol == "dns" {
+			settings, _ := outbound["settings"].(map[string]interface{})
+			if settings != nil {
+				nonIPQuery, hasMode := settings["nonIPQuery"]
+				blockTypes, hasTypes := settings["blockTypes"]
+				if hasMode || hasTypes {
+					delete(settings, "nonIPQuery")
+					delete(settings, "blockTypes")
+					if _, hasRules := settings["rules"]; !hasRules {
+						mode, _ := nonIPQuery.(string)
+						if mode == "" {
+							mode = "reject"
+						}
+						rules := []interface{}{}
+						if types, ok := blockTypes.([]interface{}); ok && len(types) > 0 {
+							queryTypes := make([]string, 0, len(types))
+							for _, queryType := range types {
+								queryTypes = append(queryTypes, fmt.Sprint(queryType))
+							}
+							rule := map[string]interface{}{"action": "drop", "qType": strings.Join(queryTypes, ",")}
+							if mode == "reject" {
+								rule["action"] = "return"
+								rule["rCode"] = 5
+							}
+							rules = append(rules, rule)
+						}
+						rules = append(rules, map[string]interface{}{"action": "hijack", "qType": "1,28"})
+						switch mode {
+						case "drop":
+							rules = append(rules, map[string]interface{}{"action": "drop"})
+						case "skip":
+							rules = append(rules, map[string]interface{}{"action": "direct"})
+						default:
+							rules = append(rules, map[string]interface{}{"action": "return", "rCode": 5})
+						}
+						settings["rules"] = rules
+					}
+					changed = true
+				}
+			}
+		} else if protocol == "trojan" || protocol == "shadowsocks" || protocol == "socks" || protocol == "http" {
 			settings, _ := outbound["settings"].(map[string]interface{})
 			if settings != nil {
 				if servers, ok := settings["servers"].([]interface{}); ok {
