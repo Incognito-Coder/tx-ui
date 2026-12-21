@@ -233,7 +233,7 @@ func injectAmneziawgnetSocks(cfg *xray.Config, inbounds []*model.Inbound) error 
 		port := amneziawgnet.SOCKSPortForInbound(ib.Id)
 		inboundCfg := xray.InboundConfig{
 			Listen:   json_util.RawMessage(`"127.0.0.1"`),
-			Port:     port,
+			Port:     json_util.RawMessage(fmt.Sprint(port)),
 			Protocol: "socks",
 			Settings: json_util.RawMessage(settingsJSON),
 			Tag:      ib.Tag,
@@ -268,7 +268,7 @@ func injectMtprotoEgress(cfg *xray.Config, inbounds []*model.Inbound) error {
 		settingsJSON := `{"auth":"noauth","udp":true}`
 		inboundCfg := xray.InboundConfig{
 			Listen:   json_util.RawMessage(`"127.0.0.1"`),
-			Port:     port,
+			Port:     json_util.RawMessage(fmt.Sprint(port)),
 			Protocol: "socks",
 			Settings: json_util.RawMessage(settingsJSON),
 			Tag:      ib.Tag,

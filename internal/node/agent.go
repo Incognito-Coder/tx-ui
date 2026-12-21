@@ -483,7 +483,7 @@ func sanitizeNodeXrayConfig(cfg *xray.Config, dataDir string) {
 		if cfg.InboundConfigs[i].Tag != "api" {
 			continue
 		}
-		port := cfg.InboundConfigs[i].Port
+		port := cfg.InboundConfigs[i].PrimaryPort()
 		if port <= 0 {
 			port = 62789
 		}
@@ -492,7 +492,7 @@ func sanitizeNodeXrayConfig(cfg *xray.Config, dataDir string) {
 		} else if ln2, err2 := net.Listen("tcp", "127.0.0.1:0"); err2 == nil {
 			freePort := ln2.Addr().(*net.TCPAddr).Port
 			ln2.Close()
-			cfg.InboundConfigs[i].Port = freePort
+			cfg.InboundConfigs[i].Port, _ = json.Marshal(freePort)
 		}
 		break
 	}

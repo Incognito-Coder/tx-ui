@@ -15,6 +15,7 @@ class DBInbound {
 
         this.listen = "";
         this.port = 0;
+        this.extraPorts = "";
         this.protocol = "";
         this.settings = "";
         this.streamSettings = "";
@@ -133,6 +134,7 @@ class DBInbound {
             clientStats: this.clientStats,
         };
         const inbound = Inbound.fromJson(config);
+        inbound.extraPorts = this.extraPorts || '';
         Object.defineProperty(inbound, '_nodeAddress', {
             value: (this.nodeId > 0 && !ObjectUtil.isEmpty(this.nodeAddress)) ? this.nodeAddress : '',
             enumerable: false,

@@ -368,7 +368,7 @@ func (p *process) refreshAPIPort() {
 	}
 	for _, inbound := range p.config.InboundConfigs {
 		if inbound.Tag == "api" {
-			p.apiPort = inbound.Port
+			p.apiPort = inbound.PrimaryPort()
 			break
 		}
 	}

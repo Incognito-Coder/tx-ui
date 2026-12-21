@@ -259,7 +259,7 @@ func (s *OutboundService) createTestConfig(outboundTag string, allOutbounds []an
 	testInbound := xray.InboundConfig{
 		Tag:      "test-inbound",
 		Listen:   json_util.RawMessage(`"127.0.0.1"`),
-		Port:     testPort,
+		Port:     json_util.RawMessage(fmt.Sprint(testPort)),
 		Protocol: "socks",
 		Settings: json_util.RawMessage(`{"auth":"noauth","udp":true}`),
 	}

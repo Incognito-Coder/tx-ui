@@ -1941,9 +1941,11 @@ class Inbound extends XrayCommonClass {
         tag = '',
         sniffing = new Sniffing(),
         clientStats = '',
+        extraPorts = '',
     ) {
         super();
         this.port = port;
+        this.extraPorts = extraPorts || '';
         this.listen = listen;
         this._protocol = protocol;
         this.settings = ObjectUtil.isEmpty(settings) ? Inbound.Settings.getSettings(protocol) : settings;
@@ -2105,8 +2107,9 @@ class Inbound extends XrayCommonClass {
             StreamSettings.fromJson(json.streamSettings),
             json.tag,
             Sniffing.fromJson(json.sniffing),
-            json.clientStats
-        )
+            json.clientStats,
+            json.extraPorts,
+        );
     }
 
     getClientStats() {
@@ -2177,6 +2180,7 @@ class Inbound extends XrayCommonClass {
 
     reset() {
         this.port = RandomUtil.randomIntRange(10000, 60000);
+        this.extraPorts = '';
         this.listen = '';
         this.protocol = Protocols.VMESS;
         this.settings = Inbound.Settings.getSettings(Protocols.VMESS);
@@ -3081,6 +3085,7 @@ class Inbound extends XrayCommonClass {
         }
         return {
             port: this.port,
+            extraPorts: this.extraPorts || undefined,
             listen: this.listen,
             protocol: this.protocol,
             settings: this.settings instanceof XrayCommonClass ? this.settings.toJson() : this.settings,

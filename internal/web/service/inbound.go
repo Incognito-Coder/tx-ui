@@ -83,38 +83,61 @@ func (s *InboundService) ReorderInbounds(ids []int) error {
 	return nil
 }
 
-func (s *InboundService) checkPortExist(listen string, port int, ignoreId int, nodeIds ...int) (bool, error) {
-	nodeId := 0
-	if len(nodeIds) > 0 {
-		nodeId = nodeIds[0]
+func (s *InboundService) checkPortExist(inbound *model.Inbound, ignoreId int) (bool, error) {
+	ports, err := inboundPorts(inbound)
+	if err != nil {
+		return false, err
 	}
-	db := database.GetDB().Model(model.Inbound{}).Where("node_id = ?", nodeId)
-	if listen == "" || listen == "0.0.0.0" || listen == "::" || listen == "::0" {
-		db = db.Where("port = ?", port)
-	} else {
-		db = db.
-			Where("port = ?", port).
-			Where(
-				database.GetDB().Model(model.Inbound{}).Where(
-					"listen = ?", listen,
-				).Or(
-					"listen = \"\"",
-				).Or(
-					"listen = \"0.0.0.0\"",
-				).Or(
-					"listen = \"::\"",
-				).Or(
-					"listen = \"::0\""))
+	db := database.GetDB().Model(model.Inbound{}).Where("node_id = ?", inbound.NodeId)
+	if inbound.Listen != "" && inbound.Listen != "0.0.0.0" && inbound.Listen != "::" && inbound.Listen != "::0" {
+		db = db.Where("(listen = ? OR listen IN ?)", inbound.Listen, []string{"", "0.0.0.0", "::", "::0"})
 	}
 	if ignoreId > 0 {
 		db = db.Where("id != ?", ignoreId)
 	}
-	var count int64
-	err := db.Count(&count).Error
-	if err != nil {
+	var others []*model.Inbound
+	if err := db.Find(&others).Error; err != nil {
 		return false, err
 	}
-	return count > 0, nil
+	for _, other := range others {
+		taken, err := inboundPorts(other)
+		if err != nil {
+			continue
+		}
+		for _, wanted := range ports {
+			for _, occupied := range taken {
+				if wanted[0] <= occupied[1] && occupied[0] <= wanted[1] {
+					return true, nil
+				}
+			}
+		}
+	}
+	return false, nil
+}
+
+func inboundPorts(inbound *model.Inbound) ([][2]int, error) {
+	if inbound == nil || inbound.Port < 1 || inbound.Port > 65535 {
+		return nil, common.NewError("invalid inbound port")
+	}
+	ranges := [][2]int{{inbound.Port, inbound.Port}}
+	for _, part := range strings.Split(inbound.ExtraPorts, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		from, to, found := strings.Cut(part, "-")
+		start, err1 := strconv.Atoi(strings.TrimSpace(from))
+		end := start
+		var err2 error
+		if found {
+			end, err2 = strconv.Atoi(strings.TrimSpace(to))
+		}
+		if err1 != nil || err2 != nil || start < 1 || end > 65535 || start > end {
+			return nil, common.NewErrorf("invalid extra ports %q", part)
+		}
+		ranges = append(ranges, [2]int{start, end})
+	}
+	return ranges, nil
 }
 
 func (s *InboundService) ensureUniqueInboundTag(db *gorm.DB, inbound *model.Inbound) {
@@ -333,7 +356,7 @@ func (s *InboundService) checkEmailExistForInbound(inbound *model.Inbound) (stri
 }
 
 func (s *InboundService) AddInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
-	exist, err := s.checkPortExist(inbound.Listen, inbound.Port, 0, inbound.NodeId)
+	exist, err := s.checkPortExist(inbound, 0)
 	if err != nil {
 		return inbound, false, err
 	}
@@ -658,7 +681,7 @@ func (s *InboundService) GetInbound(id int) (*model.Inbound, error) {
 }
 
 func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, bool, error) {
-	exist, err := s.checkPortExist(inbound.Listen, inbound.Port, inbound.Id, inbound.NodeId)
+	exist, err := s.checkPortExist(inbound, inbound.Id)
 	if err != nil {
 		return inbound, false, err
 	}
@@ -720,6 +743,7 @@ func (s *InboundService) UpdateInbound(inbound *model.Inbound) (*model.Inbound, 
 	oldInbound.ExpiryTime = inbound.ExpiryTime
 	oldInbound.Listen = inbound.Listen
 	oldInbound.Port = inbound.Port
+	oldInbound.ExtraPorts = inbound.ExtraPorts
 	oldInbound.Protocol = inbound.Protocol
 	oldInbound.Settings = inbound.Settings
 	oldInbound.StreamSettings = inbound.StreamSettings

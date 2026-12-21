@@ -212,6 +212,7 @@ type Inbound struct {
 	// config part
 	Listen         string   `json:"listen" form:"listen"`
 	Port           int      `json:"port" form:"port"`
+	ExtraPorts     string   `json:"extraPorts" form:"extraPorts"`
 	Protocol       Protocol `json:"protocol" form:"protocol"`
 	Settings       string   `json:"settings" form:"settings"`
 	StreamSettings string   `json:"streamSettings" form:"streamSettings"`
@@ -301,9 +302,13 @@ func (i *Inbound) GenXrayInboundConfig() *xray.InboundConfig {
 	if proto == "dokodemo-door" {
 		proto = "tunnel"
 	}
+	port := strconv.Itoa(i.Port)
+	if extra := strings.TrimSpace(i.ExtraPorts); extra != "" {
+		port = strconv.Quote(port + "," + extra)
+	}
 	return &xray.InboundConfig{
 		Listen:         json_util.RawMessage(listen),
-		Port:           i.Port,
+		Port:           json_util.RawMessage(port),
 		Protocol:       proto,
 		Settings:       json_util.RawMessage(settings),
 		StreamSettings: json_util.RawMessage(streamSettings),
