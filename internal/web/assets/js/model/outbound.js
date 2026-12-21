@@ -1172,14 +1172,19 @@ class QuicParams extends CommonClass {
 
     static getMbpsStr(v) {
         if (typeof v === 'string') return v;
-        if (typeof v === 'number' && v >= 0) return v.toFixed(0) + ' mbps';
+        if (typeof v === 'number' && v >= 0) return v + ' mbps';
         return '';
     }
 
-    static getMbpsInt(v) {
-        if (typeof v === 'string') return parseInt(v.replace(' mbps', ''), 10);
+    static getMbpsInt(v, bareUnit = 'bps') {
         if (typeof v === 'number') return v;
-        return 0;
+        if (typeof v !== 'string' || v.trim() === '') return 0;
+        const match = v.trim().toLowerCase().match(/^([\d.]+)\s*([a-z]*)$/);
+        if (!match) return 0;
+        const powers = { b: -2, bps: -2, k: -1, kb: -1, kbps: -1, m: 0, mb: 0, mbps: 0, g: 1, gb: 1, gbps: 1, t: 2, tb: 2, tbps: 2 };
+        const power = powers[match[2] || bareUnit];
+        if (power === undefined) return 0;
+        return Number((parseFloat(match[1]) * Math.pow(1024, power)).toPrecision(6));
     }
 
     static fromJson(json = {}) {
@@ -1211,8 +1216,8 @@ class QuicParams extends CommonClass {
         return new QuicParams({
             congestion: params.get('congestion') ?? '',
             bbrProfile: params.get('bbrProfile') ?? '',
-            brutalUp: QuicParams.getMbpsInt(params.get('upmbps') ?? params.get('up')),
-            brutalDown: QuicParams.getMbpsInt(params.get('downmbps') ?? params.get('down')),
+            brutalUp: QuicParams.getMbpsInt(params.get('upmbps') ?? params.get('up'), 'mbps'),
+            brutalDown: QuicParams.getMbpsInt(params.get('downmbps') ?? params.get('down'), 'mbps'),
             udpHopPorts: params.get('mport') ?? params.get('ports') ?? '',
         });
     }
