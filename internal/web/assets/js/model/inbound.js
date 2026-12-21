@@ -1118,11 +1118,12 @@ TlsStreamSettings.Cert = class extends XrayCommonClass {
     }
 
     static fromJson(json = {}) {
-        if ('certificateFile' in json && 'keyFile' in json) {
+        const text = value => Array.isArray(value) ? value.join('\n') : (value ?? '');
+        if ('certificateFile' in json || 'keyFile' in json) {
             return new TlsStreamSettings.Cert(
                 true,
-                json.certificateFile,
-                json.keyFile, '', '',
+                json.certificateFile ?? '',
+                json.keyFile ?? '', '', '',
                 json.oneTimeLoading,
                 json.usage,
                 json.buildChain,
@@ -1131,8 +1132,8 @@ TlsStreamSettings.Cert = class extends XrayCommonClass {
         } else {
             return new TlsStreamSettings.Cert(
                 false, '', '',
-                json.certificate.join('\n'),
-                json.key.join('\n'),
+                text(json.certificate),
+                text(json.key),
                 json.oneTimeLoading,
                 json.usage,
                 json.buildChain,
@@ -1151,13 +1152,13 @@ TlsStreamSettings.Cert = class extends XrayCommonClass {
         if (this.useFile) {
             return {
                 certificateFile: this.certFile,
-                keyFile: this.keyFile,
+                keyFile: this.keyFile || undefined,
                 ...base,
             };
         } else {
             return {
                 certificate: this.cert.split('\n'),
-                key: this.key.split('\n'),
+                key: this.key ? this.key.split('\n') : undefined,
                 ...base,
             };
         }
@@ -1292,8 +1293,8 @@ class RealityStreamSettings extends XrayCommonClass {
     constructor(
         show = false,
         xver = 0,
-        target = 'google.com:443',
-        serverNames = 'google.com,www.google.com',
+        target = undefined,
+        serverNames = undefined,
         privateKey = '',
         minClientVer = '',
         maxClientVer = '',
@@ -1303,10 +1304,15 @@ class RealityStreamSettings extends XrayCommonClass {
         settings = new RealityStreamSettings.Settings()
     ) {
         super();
+        if (target === undefined && serverNames === undefined) {
+            const picked = RealityStreamSettings.randomTarget();
+            target = `${picked}:443`;
+            serverNames = picked;
+        }
         this.show = show;
         this.xver = xver;
-        this.target = target;
-        this.serverNames = Array.isArray(serverNames) ? serverNames.join(",") : serverNames;
+        this.target = target ?? '';
+        this.serverNames = Array.isArray(serverNames) ? serverNames.join(",") : (serverNames ?? '');
         this.privateKey = privateKey;
         this.minClientVer = minClientVer;
         this.maxClientVer = maxClientVer;
@@ -1354,7 +1360,7 @@ class RealityStreamSettings extends XrayCommonClass {
             xver: this.xver,
             target: this.target,
             dest: this.target,
-            serverNames: serverNames,
+            serverNames: serverNames.map(name => name.trim()),
             privateKey: this.privateKey,
             minClientVer: this.minClientVer,
             maxClientVer: this.maxClientVer,
@@ -1365,6 +1371,10 @@ class RealityStreamSettings extends XrayCommonClass {
         };
     }
 }
+
+RealityStreamSettings.Targets = ['www.cloudflare.com', 'www.amd.com', 'www.nvidia.com', 'www.yahoo.com', 'dl.google.com', 'www.lovelive-anime.jp'];
+RealityStreamSettings.randomTarget = () =>
+    RealityStreamSettings.Targets[Math.floor(Math.random() * RealityStreamSettings.Targets.length)];
 
 RealityStreamSettings.Settings = class extends XrayCommonClass {
     constructor(
@@ -3794,7 +3804,7 @@ Inbound.TunnelSettings = class extends Inbound.Settings {
 };
 
 Inbound.MixedSettings = class extends Inbound.Settings {
-    constructor(protocol, auth = 'password', accounts = [new Inbound.MixedSettings.SocksAccount()], udp = false, ip = '127.0.0.1') {
+    constructor(protocol, auth = 'password', accounts = [new Inbound.MixedSettings.SocksAccount()], udp = false, ip = '') {
         super(protocol);
         this.auth = auth;
         this.accounts = accounts;
@@ -3831,7 +3841,7 @@ Inbound.MixedSettings = class extends Inbound.Settings {
             auth: this.auth,
             accounts: this.auth === 'password' ? this.accounts.map(account => account.toJson()) : undefined,
             udp: this.udp,
-            ip: this.ip,
+            ip: this.ip || undefined,
         };
     }
 };
