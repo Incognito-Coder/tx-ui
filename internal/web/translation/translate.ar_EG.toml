@@ -869,6 +869,9 @@ info = "معلومات"
 add = "أضف قاعدة"
 edit = "عدل القاعدة"
 useComma = "عناصر مفصولة بفواصل"
+process = "العملية"
+webhook = "عنوان URL للـ Webhook"
+webhookDedup = "منع تكرار Webhook (ث)"
 
 [pages.xray.outbound]
 tunnel = "نفق"

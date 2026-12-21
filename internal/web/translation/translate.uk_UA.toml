@@ -869,6 +869,9 @@ info = "Інформація"
 add = "Додати правило"
 edit = "Редагувати правило"
 useComma = "Елементи, розділені комами"
+process = "Процес"
+webhook = "URL Webhook"
+webhookDedup = "Усунення дублікатів Webhook (с)"
 
 [pages.xray.outbound]
 tunnel = "Туннель"

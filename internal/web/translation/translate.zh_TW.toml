@@ -869,6 +869,9 @@ info = "資訊"
 add = "新增規則"
 edit = "編輯規則"
 useComma = "逗號分隔的項目"
+process = "處理程序"
+webhook = "Webhook URL"
+webhookDedup = "Webhook 去重（秒）"
 
 [pages.xray.outbound]
 tunnel = "隧道"

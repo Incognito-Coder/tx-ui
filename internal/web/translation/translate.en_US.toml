@@ -869,6 +869,9 @@ info = "Info"
 add = "Add Rule"
 edit = "Edit Rule"
 useComma = "Comma-separated items"
+process = "Process"
+webhook = "Webhook URL"
+webhookDedup = "Webhook Deduplication (s)"
 
 [pages.xray.outbound]
 tunnel = "Tunnel"

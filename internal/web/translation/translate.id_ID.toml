@@ -869,6 +869,9 @@ info = "Info"
 add = "Tambahkan Aturan"
 edit = "Edit Aturan"
 useComma = "Item yang dipisahkan koma"
+process = "Proses"
+webhook = "URL Webhook"
+webhookDedup = "Deduplicasi Webhook (dtk)"
 
 [pages.xray.outbound]
 tunnel = "Terowongan"

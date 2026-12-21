@@ -869,6 +869,9 @@ info = "Bilgi"
 add = "Kural Ekle"
 edit = "Kuralı Düzenle"
 useComma = "Virgülle ayrılmış öğeler"
+process = "İşlem"
+webhook = "Webhook URL'si"
+webhookDedup = "Webhook Tekilleştirme (sn)"
 
 [pages.xray.outbound]
 tunnel = "Tünel"

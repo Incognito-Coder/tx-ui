@@ -869,6 +869,9 @@ info = "Thông tin"
 add = "Thêm quy tắc"
 edit = "Chỉnh sửa quy tắc"
 useComma = "Các mục được phân tách bằng dấu phẩy"
+process = "Tiến trình"
+webhook = "URL Webhook"
+webhookDedup = "Khử trùng lặp Webhook (giây)"
 
 [pages.xray.outbound]
 tunnel = "Đường hầm"

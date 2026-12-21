@@ -869,6 +869,9 @@ info = "اطلاعات"
 add = "افزودن قانون"
 edit = "ویرایش قانون"
 useComma = "موارد جدا شده با کاما"
+process = "پردازه"
+webhook = "نشانی URL وب‌هوک"
+webhookDedup = "جلوگیری از تکرار وب‌هوک (ثانیه)"
 
 [pages.xray.outbound]
 tunnel = "تونل"

@@ -869,6 +869,9 @@ info = "情報"
 add = "ルール追加"
 edit = "ルール編集"
 useComma = "カンマ区切りの項目"
+process = "プロセス"
+webhook = "Webhook URL"
+webhookDedup = "Webhook 重複排除 (秒)"
 
 [pages.xray.outbound]
 tunnel = "トンネル"

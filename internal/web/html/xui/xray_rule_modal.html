@@ -69,15 +69,15 @@
                     <template slot="title">
                         <span>{{ i18n "pages.xray.rules.useComma" }}</span>
                     </template>
-                    Process <a-icon type="question-circle"></a-icon>
+                    {{ i18n "pages.xray.rules.process" }} <a-icon type="question-circle"></a-icon>
                 </a-tooltip>
             </template>
             <a-input placeholder="e.g. curl, self/" v-model.trim="ruleModal.rule.process"></a-input>
         </a-form-item>
-        <a-form-item label='Webhook URL'>
+        <a-form-item label='{{ i18n "pages.xray.rules.webhook" }}'>
             <a-input placeholder="https://example.com/hook" v-model.trim="ruleModal.rule.webhookUrl"></a-input>
         </a-form-item>
-        <a-form-item v-if="ruleModal.rule.webhookUrl" label='Webhook Deduplication (s)'>
+        <a-form-item v-if="ruleModal.rule.webhookUrl" label='{{ i18n "pages.xray.rules.webhookDedup" }}'>
             <a-input-number :min="0" v-model.number="ruleModal.rule.webhookDedup"></a-input-number>
         </a-form-item>
         <a-form-item label='Network'>

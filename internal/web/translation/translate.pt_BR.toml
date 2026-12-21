@@ -869,6 +869,9 @@ info = "Info"
 add = "Adicionar Regra"
 edit = "Editar Regra"
 useComma = "Itens separados por vírgula"
+process = "Processo"
+webhook = "URL do webhook"
+webhookDedup = "Deduplicação de webhook (s)"
 
 [pages.xray.outbound]
 tunnel = "Túnel"
