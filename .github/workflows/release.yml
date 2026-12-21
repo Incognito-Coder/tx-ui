@@ -404,6 +404,7 @@ jobs:
           tag: ${{ github.ref }}
           file: x-ui-${{ matrix.platform }}.zip
           asset_name: x-ui-${{ matrix.platform }}.zip
+          overwrite: true
           prerelease: true
 
       - name: Upload files to GH release (Linux / macOS)
@@ -414,4 +415,5 @@ jobs:
           tag: ${{ github.ref }}
           file: x-ui-${{ matrix.platform }}.tar.gz
           asset_name: x-ui-${{ matrix.platform }}.tar.gz
+          overwrite: true
           prerelease: true
