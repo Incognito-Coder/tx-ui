@@ -809,11 +809,11 @@
             <!-- finalmask settings -->
             <template v-if="outbound.canEnableFinalMask()">
                 <a-form-item label='{{ i18n "pages.xray.finalmask.tcpMasks" }}'
-                    v-if="outbound.protocol !== Protocols.Hysteria && outbound.stream.network !== 'kcp'">
+                    v-if="outbound.canEnableTcpMask() || (outbound.canEnableStream() && outbound.protocol !== Protocols.Hysteria && outbound.stream.network !== 'kcp')">
                     <a-button @click="outbound.stream.addTcpMask(outbound.protocol === Protocols.Freedom ? 'fragment' : 'header-custom')" icon="plus" size="small"
                               type="primary"></a-button>
                 </a-form-item>
-                <template v-if="outbound.protocol !== Protocols.Hysteria && outbound.stream.network !== 'kcp' && outbound.stream.finalmask.tcp && outbound.stream.finalmask.tcp.length > 0">
+                <template v-if="(outbound.canEnableTcpMask() || (outbound.canEnableStream() && outbound.protocol !== Protocols.Hysteria && outbound.stream.network !== 'kcp')) && outbound.stream.finalmask.tcp && outbound.stream.finalmask.tcp.length > 0">
                     <a-form :colon="false" :key="tcpIndex" :label-col="{ md: {span:8} }"
                             :wrapper-col="{ md: {span:14} }"
                             v-for="(mask, tcpIndex) in outbound.stream.finalmask.tcp">
@@ -850,11 +850,12 @@
                         </template>
                     </a-form>
                 </template>
-                <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.udpMasks" }}'>
+                <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.udpMasks" }}'
+                             v-if="outbound.canEnableUdpMask() || outbound.canEnableStream()">
                     <a-button @click="outbound.stream.addUdpMask(outbound.protocol === Protocols.Freedom ? 'noise' : (outbound.protocol === Protocols.Hysteria ? 'salamander' : (outbound.stream.network === 'kcp' ? 'mkcp-aes128gcm' : 'salamander')))" icon="plus" size="small"
                               type="primary"></a-button>
                 </a-form-item>
-                <template v-if="outbound.stream.finalmask.udp && outbound.stream.finalmask.udp.length > 0">
+                <template v-if="(outbound.canEnableUdpMask() || outbound.canEnableStream()) && outbound.stream.finalmask.udp && outbound.stream.finalmask.udp.length > 0">
                     <a-form :colon="false" :key="index" :label-col="{ md: {span:8} }"
                             :wrapper-col="{ md: {span:14} }" v-for="(mask, index) in outbound.stream.finalmask.udp">
                         <a-divider :style="{ margin: '0' }">{{ i18n "pages.inbounds.stream.finalmask.udpMask" }} [[ index + 1 ]]
@@ -1080,6 +1081,7 @@
             </template>
 
             <!-- sockopt settings -->
+            <template v-if="outbound.canEnableSockopt()">
             <a-form-item label="Sockopts">
                 <a-switch v-model="outbound.stream.sockoptSwitch"></a-switch>
             </a-form-item>
@@ -1129,6 +1131,7 @@
                         <a-select-option :value="key" v-for="key in ADDRESS_PORT_STRATEGY">[[ key ]]</a-select-option>
                     </a-select>
                 </a-form-item>
+            </template>
             </template>
 
             <!-- mux settings -->

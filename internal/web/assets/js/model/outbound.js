@@ -2134,8 +2134,21 @@ class Outbound extends CommonClass {
         return [Protocols.VMess, Protocols.VLESS, Protocols.Trojan, Protocols.Shadowsocks, Protocols.Hysteria, Protocols.Masque, Protocols.MASQUE].includes(this.protocol);
     }
 
+    canEnableUdpMask() {
+        return [Protocols.Wireguard, Protocols.Freedom].includes(this.protocol);
+    }
+
+    canEnableTcpMask() {
+        return this.protocol === Protocols.Freedom;
+    }
+
+    canEnableSockopt() {
+        return this.canEnableStream() || this.canEnableUdpMask() ||
+            [Protocols.Freedom, Protocols.DNS, Protocols.Socks, Protocols.HTTP].includes(this.protocol);
+    }
+
     canEnableFinalMask() {
-        return this.canEnableStream() || this.protocol === Protocols.Freedom;
+        return this.canEnableStream() || this.canEnableUdpMask() || this.canEnableTcpMask();
     }
 
     canEnableMux() {
@@ -2190,8 +2203,8 @@ class Outbound extends CommonClass {
             stream = this.stream.toJson();
         } else {
             const sockopt = this.stream?.sockopt ? this.stream.sockopt.toJson() : undefined;
-            const fm = (this.protocol === Protocols.Freedom && this.stream?.hasFinalMask)
-                ? this.stream.finalmask.toJson(true)
+            const fm = ((this.canEnableUdpMask() || this.canEnableTcpMask()) && this.stream?.hasFinalMask)
+                ? this.stream.finalmask.toJson()
                 : undefined;
             if (sockopt || fm) {
                 stream = {};
