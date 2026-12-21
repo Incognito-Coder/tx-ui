@@ -1467,7 +1467,8 @@ class UdpMask extends XrayCommonClass {
 
     get order() {
         const type = (this.type || '').toLowerCase();
-        if (type === 'udphop' || type === 'xicmp') return 2;
+        if (type === 'udphop' || type === 'xicmp') return 3;
+        if (type === 'xdns') return 2;
         if (type === 'realm') return 1;
         return 0;
     }

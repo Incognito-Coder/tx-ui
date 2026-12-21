@@ -73,6 +73,8 @@ func udpMaskOrder(mask any) int {
 	typeName, _ := m["type"].(string)
 	switch strings.ToLower(typeName) {
 	case "udphop", "xicmp":
+		return 3
+	case "xdns":
 		return 2
 	case "realm":
 		return 1
@@ -82,8 +84,8 @@ func udpMaskOrder(mask any) int {
 }
 
 // SortUDPMasks orders UDP masks so Xray-core accepts their socket layering.
-// The core reverses this list: regular masks come first, followed by Realm
-// and masks that open their own sockets.
+// The core reverses this list: regular masks come first, followed by Realm,
+// xDNS, and masks that open their own sockets.
 func SortUDPMasks(stream map[string]any) bool {
 	if stream == nil {
 		return false
