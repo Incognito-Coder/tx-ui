@@ -5,7 +5,7 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.0.1] - 2026-12-22
 
 ### 🐛 Bug Fixes & Improvements
 - **Xray Config Compatibility & Validation**: Require Xray-core v26.11.9 or later; validate inbound, outbound, routing, and template settings with Xray-core before saving; preserve geodata and version settings; remove unsupported TLS, ECH, XHTTP, and finalmask values; supply the core's defaults for VLESS encryption and raw VMess TCP headers; and normalize legacy DNS and proxy outbound formats when building configs.
@@ -13,12 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Runtime & Routing Reliability**: Keep active clients online through traffic resets, normalize live VLESS user updates, share probe results across balancers, clear stale flow and mux values, and avoid exposing a Shadowsocks 2022 server key when every multi-user client is disabled.
 - **Link & Host Validation**: Correct mKCP, SIP002, Trojan, Hysteria 2, and other legacy proxy-link imports; parse brutal bandwidth units accurately; and normalize IP domains during host validation.
 - **Backup Restore & Xray Restart Handling**: Redirect to the restored panel base path after a database import and restart Xray once around the import, reporting startup failures.
-- **Persian/Arabic Text Alignment**: Adjust vertical padding and line heights for Vazirmatn text in panel buttons, tags, inputs, selects, and sidebar labels.
+- **UI Text Alignment & Vertical Padding**: Replace asymmetric vertical text offsets with symmetric vertical padding and flexbox centering across buttons, tags, badges, single/multi selects, text/number/date inputs, login fields, sidebar and Theme submenu items, tabs, radio buttons, checkboxes, switches, pagination, tooltips/popovers/toasts, and calendar controls (`panel.css`, `login.html`, `clients.html`, `docs.html`, `inbounds.html`, `xray.html`).
+- **Web Security, Auth & Access Control**: Add per-IP failed-login rate limiting, persist session writes on credential/secret/inbound updates, enable TLS `Secure` cookies and encrypted cookie stores, use timing-safe secret comparisons and cryptographic random secrets, remove duplicate unauthenticated server routes, enforce login/permission/inbound scopes across server, inbound, API backup, and node-client handlers, validate JSON/form request payloads and forwarded IP/host headers, restrict remote sub-template downloads cleanly, and escape rendered logs against XSS.
+- **Concurrency, Networking & Runtime Fixes**: Synchronize `XrayAPI`, `xray.Process`, and `ServerController` caches; isolate per-locale HTML rendering and thread-safe `i18nBundle` initialization; eliminate `sync.Mutex` value copies in subscription services; track `mtproto` process generations in traffic polling and `CheckClientIpJob` local loggers; close `amneziawgnet` DNS, egress, netstack, and port-forward lifecycle leaks; rotate node-agent traffic batch IDs across merges; tighten CLI flag/reset/startup shutdown checks, WireGuard key validation, PostgreSQL DSN escaping, and Linux `/proc/net/*` counting; and fix the Minecraft profile API path in inbound/outbound JS models.
 
 ### 🚀 Features & Enhancements
 - **Outbound and Finalmask Support**: Add DNS outbound rules, loopback sniffing, dial socket options, WireGuard UDP masks, and the supported finalmask ordering; write Trojan, Shadowsocks, SOCKS, and HTTP outbounds in flat core format while continuing to read legacy settings.
 - **Xray Settings & Transports**: Expose missing transport, TLS, REALITY, and XHTTP settings, including the supported XHTTP session ID placement; add Freedom socket strategy handling and extra inbound listening ports.
 - **Routing Rules**: Expose process matching and webhooks with deduplication settings, preserving existing webhook headers when editing rules.
+
+### 🔧 Dependencies
+- Updated Go modules in `go.mod` / `go.sum`:
+  - `github.com/valyala/fasthttp`: `v1.81.0` → `v1.82.0` (#245)
+  - `golang.org/x/text`: `v0.44.0` → `v0.45.0` (#248)
 
 ## [v1.0.0] - 2026-12-21
 
