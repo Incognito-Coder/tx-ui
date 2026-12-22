@@ -133,6 +133,22 @@ func GetPostgresDSN() string {
 	timezone := os.Getenv("XUI_DB_TIMEZONE")
 	if timezone == "" {
 		timezone = "UTC"
+	} else {
+		timezone = strings.TrimSpace(timezone)
+		// Environment values are sometimes copied with their surrounding
+		// quotes (for example, XUI_DB_TIMEZONE="'UTC'"). Remove those before
+		// quotePGParam adds the DSN's required quoting; otherwise PostgreSQL
+		// receives the quote characters as part of the timezone name.
+		for len(timezone) >= 2 {
+			first, last := timezone[0], timezone[len(timezone)-1]
+			if (first != '\'' || last != '\'') && (first != '"' || last != '"') {
+				break
+			}
+			timezone = strings.TrimSpace(timezone[1 : len(timezone)-1])
+		}
+		if timezone == "" {
+			timezone = "UTC"
+		}
 	}
 
 	if password != "" {
