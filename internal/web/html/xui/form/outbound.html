@@ -30,28 +30,28 @@
                     <a-input v-model="outbound.settings.redirect"></a-input>
                 </a-form-item>
 
-                <!-- Switch for Final Rules -->
-                <a-form-item label='{{ i18n "pages.outbounds.finalRules" }}'>
-                    <a-switch :checked="outbound.settings.finalRules && outbound.settings.finalRules.length > 0"
-                              @change="checked => outbound.settings.finalRules = checked ? [new Outbound.FreedomSettings.FinalRule()] : []">
+                <!-- Switch for Firewall Rules -->
+                <a-form-item label='{{ i18n "pages.outbounds.firewall" }}'>
+                    <a-switch :checked="outbound.settings.firewall && outbound.settings.firewall.length > 0"
+                              @change="checked => outbound.settings.firewall = checked ? [new Outbound.FreedomSettings.FinalRule()] : []">
                     </a-switch>
                 </a-form-item>
 
-                <!-- Add Final Rule Button -->
-                <template v-if="outbound.settings.finalRules && outbound.settings.finalRules.length > 0">
-                    <a-form-item label='{{ i18n "pages.outbounds.finalRules" }}'>
-                        <a-button @click="outbound.settings.addFinalRule()" icon="plus" size="small"
+                <!-- Add Firewall Rule Button -->
+                <template v-if="outbound.settings.firewall && outbound.settings.firewall.length > 0">
+                    <a-form-item label='{{ i18n "pages.outbounds.firewall" }}'>
+                        <a-button @click="outbound.settings.addFirewallRule()" icon="plus" size="small"
                                   type="primary"></a-button>
                     </a-form-item>
 
-                    <!-- Final Rule Configurations -->
+                    <!-- Firewall Rule Configurations -->
                     <a-form :colon="false" :key="'fr-' + index" :label-col="{ md: {span:8} }"
                             :wrapper-col="{ md: {span:14} }"
-                            v-for="(rule, index) in outbound.settings.finalRules">
-                        <a-divider style="margin:0;"> {{ i18n "pages.outbounds.finalRules" }} [[ index + 1 ]]
-                            <a-icon @click="() => outbound.settings.delFinalRule(index)" style="color: rgb(255, 77, 79); cursor: pointer;"
+                            v-for="(rule, index) in outbound.settings.firewall">
+                        <a-divider style="margin:0;"> {{ i18n "pages.outbounds.firewall" }} [[ index + 1 ]]
+                            <a-icon @click="() => outbound.settings.delFirewallRule(index)" style="color: rgb(255, 77, 79); cursor: pointer;"
                                     type="delete"
-                                    v-if="outbound.settings.finalRules.length > 1"></a-icon>
+                                    v-if="outbound.settings.firewall.length > 1"></a-icon>
                         </a-divider>
                         <a-form-item label='{{ i18n "pages.outbounds.action" }}'>
                             <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="rule.action">
@@ -79,6 +79,25 @@
                             <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="rule.logLevel">
                                 <a-select-option :value="l" v-for="l in ['', 'none', 'debug', 'info', 'warning', 'error']">[[ l || 'default' ]]</a-select-option>
                             </a-select>
+                        </a-form-item>
+                        <a-form-item label='{{ i18n "pages.outbounds.replyType" }}' v-if="rule.action === 'block'">
+                            <a-select :dropdown-class-name="themeSwitcher.currentTheme" v-model="rule.reply.type">
+                                <a-select-option value="">default</a-select-option>
+                                <a-select-option value="none">none</a-select-option>
+                                <a-select-option value="http">http</a-select-option>
+                                <a-select-option value="custom">custom</a-select-option>
+                            </a-select>
+                        </a-form-item>
+                        <a-form-item v-if="rule.action === 'block' && rule.reply.type === 'custom'">
+                            <template slot="label">
+                                <a-tooltip>
+                                    <template slot="title">
+                                        <span>{{ i18n "pages.outbounds.customResponseDataDesc" }}</span>
+                                    </template>
+                                    {{ i18n "pages.outbounds.customResponseData" }} <a-icon type="question-circle"></a-icon>
+                                </a-tooltip>
+                            </template>
+                            <a-textarea :rows="2" placeholder="base64" v-model.trim="rule.reply.customResponseData"></a-textarea>
                         </a-form-item>
                     </a-form>
                 </template>
@@ -818,6 +837,7 @@
                                       v-model="mask.type">
                                 <a-select-option value="header-custom">Header Custom</a-select-option>
                                 <a-select-option value="fragment">Fragment</a-select-option>
+                                <a-select-option value="proxy-protocol">PROXY Protocol</a-select-option>
                                 <a-select-option value="sudoku">Sudoku</a-select-option>
                                 <a-select-option value="xmc">XMC (Minecraft)</a-select-option>
                                 <a-select-option value="filter">{{ i18n "pages.inbounds.stream.finalmask.filter" }}</a-select-option>
@@ -828,6 +848,9 @@
                         </template>
                         <template v-if="mask.type === 'fragment'">
                             {{ template "form/fragmentFields" "mask" }}
+                        </template>
+                        <template v-if="mask.type === 'proxy-protocol'">
+                            {{ template "form/proxyProtocolFields" "mask" }}
                         </template>
                         <template v-if="mask.type === 'sudoku'">
                             {{ template "form/sudokuFields" "mask" }}
@@ -873,6 +896,7 @@
                                 <!-- xDNS for TCP/WS/HTTPUpgrade/XHTTP/KCP -->
                                 <a-select-option v-if="['tcp', 'ws', 'httpupgrade', 'xhttp', 'kcp'].includes(outbound.stream.network)" value="xdns">xDNS (Experimental)</a-select-option>
                                 <a-select-option value="realm">Realm</a-select-option>
+                                <a-select-option value="turn">TURN</a-select-option>
                                 <a-select-option value="xicmp">xICMP (Experimental)</a-select-option>
                                 <a-select-option v-if="outbound.stream.network === 'kcp'" value="mkcp-legacy">mKCP Legacy</a-select-option>
                                 <a-select-option value="filter">{{ i18n "pages.inbounds.stream.finalmask.filter" }}</a-select-option>
@@ -911,6 +935,9 @@
                         <template v-if="mask.type === 'realm'">
                             {{ template "form/realmFields" "mask" }}
                         </template>
+                        <template v-if="mask.type === 'turn'">
+                            {{ template "form/turnFields" "mask" }}
+                        </template>
                         <template v-if="mask.type === 'mkcp-legacy'">
                             {{ template "form/mkcpLegacyFields" "mask" }}
                         </template>
@@ -933,7 +960,7 @@
                                 <a-select-option value="">{{ i18n "none" }}</a-select-option>
                                 <a-select-option value="reno">reno</a-select-option>
                                 <a-select-option value="bbr">bbr</a-select-option>
-                                <a-select-option value="brutal">brutal</a-select-option>
+                                <a-select-option v-if="outbound.protocol === Protocols.Hysteria || outbound.stream.network === 'hysteria' || outbound.stream.finalmask.quicParams.congestion === 'brutal'" value="brutal">brutal</a-select-option>
                                 <a-select-option value="force-brutal">force-brutal</a-select-option>
                             </a-select>
                         </a-form-item>
@@ -1124,25 +1151,34 @@
             </template>
             </template>
 
-            <!-- mux settings -->
+            <!-- multiplex settings (VLESS / VMess) -->
             <template v-if="outbound.canEnableMux()">
-                <a-form-item label="Mux">
+                <a-form-item label="Multiplex">
                     <a-switch v-model="outbound.mux.enabled"></a-switch>
                 </a-form-item>
                 <template v-if="outbound.mux.enabled">
-                    <a-form-item label="Concurrency">
-                        <a-input-number :max="1024" :min="-1"
-                            v-model.number="outbound.mux.concurrency"></a-input-number>
+                    <a-form-item label='{{ i18n "pages.outbounds.maxInnerConns" }}'>
+                        <a-input-number :max="1024" :min="0"
+                            v-model.number="outbound.mux.maxInnerConns"></a-input-number>
                     </a-form-item>
-                    <a-form-item label="xudp Concurrency">
-                        <a-input-number :max="1024" :min="-1"
-                            v-model.number="outbound.mux.xudpConcurrency"></a-input-number>
+                    <a-form-item label='{{ i18n "pages.outbounds.xudpMaxInnerConns" }}'>
+                        <a-input-number :max="1024" :min="0"
+                            v-model.number="outbound.mux.xudpMaxInnerConns"></a-input-number>
+                    </a-form-item>
+                    <a-form-item label='{{ i18n "pages.outbounds.maxReuseTimes" }}'>
+                        <a-input-number :min="0"
+                            v-model.number="outbound.mux.maxReuseTimes"></a-input-number>
+                    </a-form-item>
+                    <a-form-item label='{{ i18n "pages.outbounds.xudpMaxReuseTimes" }}'>
+                        <a-input-number :min="0"
+                            v-model.number="outbound.mux.xudpMaxReuseTimes"></a-input-number>
                     </a-form-item>
                     <a-form-item label="xudp UDP 443">
                         <a-select :dropdown-class-name="themeSwitcher.currentTheme"
                                   v-model="outbound.mux.xudpProxyUDP443">
-                            <a-select-option :value="c" v-for="c in ['reject', 'allow', 'skip']">[[ c ]]
-                            </a-select-option>
+                            <a-select-option value="reject">reject</a-select-option>
+                            <a-select-option value="allow">allow</a-select-option>
+                            <a-select-option v-if="outbound.stream.network !== 'xdrive'" value="skip">skip</a-select-option>
                         </a-select>
                     </a-form-item>
                 </template>

@@ -2427,22 +2427,41 @@
                 return sizeFormat(0) + ' / ' + sizeFormat(0);
             },
             findOutboundAddress(o) {
+                if (!o || !o.settings) return null;
                 serverObj = null;
                 switch (o.protocol) {
                     case Protocols.VMess:
                     case Protocols.VLESS:
+                        if (o.settings.address) {
+                            return [o.settings.address + ':' + o.settings.port];
+                        }
                         serverObj = o.settings.vnext;
                         break;
                     case Protocols.HTTP:
                     case Protocols.MIXED:
                     case Protocols.Shadowsocks:
                     case Protocols.Trojan:
+                        if (o.settings.address) {
+                            return [o.settings.address + ':' + o.settings.port];
+                        }
                         serverObj = o.settings.servers;
                         break;
+                    case Protocols.SOCKS:
+                        if (o.settings.address) {
+                            return [o.settings.address + ':' + o.settings.port];
+                        }
+                        serverObj = o.settings.servers;
+                        break;
+                    case Protocols.Masque:
+                    case Protocols.MASQUE:
+                        if (o.settings.address) {
+                            return [o.settings.address + ':' + o.settings.port];
+                        }
+                        return null;
                     case Protocols.DNS:
                         return [o.settings?.address + ':' + o.settings?.port];
                     case Protocols.Wireguard:
-                        return o.settings.peers.map(peer => peer.endpoint);
+                        return (o.settings.peers || []).map(peer => peer.endpoint);
                     default:
                         return null;
                 }

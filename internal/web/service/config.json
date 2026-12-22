@@ -31,14 +31,20 @@
       "tag": "direct",
       "protocol": "freedom",
       "settings": {
-        "domainStrategy": "AsIs",
         "redirect": ""
       }
     },
     {
       "tag": "blocked",
-      "protocol": "blackhole",
-      "settings": {}
+      "protocol": "freedom",
+      "settings": {
+        "firewall": [
+          {
+            "action": "block",
+            "logLevel": "none"
+          }
+        ]
+      }
     }
   ],
   "policy": {

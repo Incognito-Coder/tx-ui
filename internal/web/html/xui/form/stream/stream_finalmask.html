@@ -25,6 +25,7 @@
                         :dropdown-class-name="themeSwitcher.currentTheme">
                         <a-select-option value="header-custom">Header Custom</a-select-option>
                         <a-select-option value="fragment">Fragment</a-select-option>
+                        <a-select-option value="proxy-protocol">PROXY Protocol</a-select-option>
                         <a-select-option value="sudoku">Sudoku</a-select-option>
                         <a-select-option value="xmc">XMC (Minecraft)</a-select-option>
                         <a-select-option value="filter">{{ i18n "pages.inbounds.stream.finalmask.filter" }}</a-select-option>
@@ -39,6 +40,11 @@
                 <!-- TCP fragment -->
                 <template v-if="mask.type === 'fragment'">
                     {{ template "form/fragmentFields" "mask" }}
+                </template>
+
+                <!-- TCP proxy-protocol -->
+                <template v-if="mask.type === 'proxy-protocol'">
+                    {{ template "form/proxyProtocolFields" "mask" }}
                 </template>
 
                 <!-- TCP sudoku -->
@@ -146,7 +152,7 @@
                     <a-select-option value="">{{ i18n "none" }}</a-select-option>
                     <a-select-option value="reno">reno</a-select-option>
                     <a-select-option value="bbr">bbr</a-select-option>
-                    <a-select-option value="brutal">brutal</a-select-option>
+                    <a-select-option v-if="inbound.protocol === Protocols.HYSTERIA || inbound.stream.network === 'hysteria' || inbound.stream.finalmask.quicParams.congestion === 'brutal'" value="brutal">brutal</a-select-option>
                     <a-select-option value="force-brutal">force-brutal</a-select-option>
                 </a-select>
             </a-form-item>

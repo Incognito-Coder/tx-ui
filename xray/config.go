@@ -18,7 +18,7 @@ type Config struct {
 	API              json_util.RawMessage `json:"api"`
 	Stats            json_util.RawMessage `json:"stats"`
 	FakeDNS          json_util.RawMessage `json:"fakedns"`
-	Reverse          json_util.RawMessage `json:"reverse"`
+	Reverse          json_util.RawMessage `json:"reverse,omitempty"`
 	Observatory      json_util.RawMessage `json:"observatory"`
 	BurstObservatory json_util.RawMessage `json:"burstObservatory"`
 	Metrics          json_util.RawMessage `json:"metrics"`

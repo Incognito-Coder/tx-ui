@@ -22,7 +22,7 @@
     into the staging bin/ directory without creating a compressed archive.
 
 .PARAMETER XrayVersion
-    Version tag of Xray-core to bundle (default: "v26.11.9").
+    Version tag of Xray-core to bundle (default: "v26.12.22").
 
 .PARAMETER MtgVersion
     Version of mtg-multi to bundle (default: "1.16.0").
@@ -73,7 +73,7 @@ param (
 
     [switch]$Package,
     [switch]$DownloadAssets,
-    [string]$XrayVersion = "v26.11.9",
+    [string]$XrayVersion = "v26.12.22",
     [string]$MtgVersion = "1.16.0",
     [ValidateSet("auto", "1", "0")]
     [string]$Cgo = "auto",

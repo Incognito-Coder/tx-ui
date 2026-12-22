@@ -72,7 +72,7 @@ func udpMaskOrder(mask any) int {
 	m, _ := mask.(map[string]any)
 	typeName, _ := m["type"].(string)
 	switch strings.ToLower(typeName) {
-	case "udphop", "xicmp":
+	case "udphop", "xicmp", "turn":
 		return 3
 	case "xdns":
 		return 2
@@ -307,8 +307,8 @@ func ensureFinalMaskMap(outbound map[string]any) map[string]any {
 }
 
 // NormalizeFreedomLegacyMasks migrates deprecated Freedom outbound settings
-// ("noises" and "fragment") to streamSettings.finalmask.udp ("noise") and
-// streamSettings.finalmask.tcp ("fragment"), removing the legacy settings keys.
+// ("noises", "fragment", "proxyProtocol", and "finalRules"/"blockDelay") to
+// streamSettings.finalmask ("noise", "fragment", "proxy-protocol") and "firewall".
 func NormalizeFreedomLegacyMasks(outbound map[string]any) bool {
 	if outbound == nil {
 		return false
@@ -424,6 +424,173 @@ func NormalizeFreedomLegacyMasks(outbound map[string]any) bool {
 		}
 	}
 
+	if rawPP, hasPP := settings["proxyProtocol"]; hasPP {
+		delete(settings, "proxyProtocol")
+		changed = true
+		var version int
+		switch v := rawPP.(type) {
+		case float64:
+			version = int(v)
+		case int:
+			version = v
+		}
+		if version == 1 || version == 2 {
+			finalmask := ensureFinalMaskMap(outbound)
+			tcp, _ := finalmask["tcp"].([]any)
+			hasMask := false
+			for _, m := range tcp {
+				if mask, ok := m.(map[string]any); ok && strings.EqualFold(stringFromAny(mask["type"]), "proxy-protocol") {
+					hasMask = true
+					break
+				}
+			}
+			if !hasMask {
+				tcp = append(tcp, map[string]any{
+					"type":     "proxy-protocol",
+					"settings": map[string]any{"version": version},
+				})
+				finalmask["tcp"] = tcp
+			}
+		}
+	}
+
+	if finalRules, hasFinalRules := settings["finalRules"]; hasFinalRules {
+		delete(settings, "finalRules")
+		if _, hasFirewall := settings["firewall"]; !hasFirewall && finalRules != nil {
+			settings["firewall"] = finalRules
+		}
+		changed = true
+	}
+
+	if firewall, ok := settings["firewall"].([]any); ok {
+		for _, item := range firewall {
+			rule, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if bd, hasBD := rule["blockDelay"]; hasBD {
+				if _, hasDelay := rule["delay"]; !hasDelay {
+					rule["delay"] = bd
+				}
+				delete(rule, "blockDelay")
+				changed = true
+			}
+		}
+	}
+
+	return changed
+}
+
+func stringFromAny(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func nonNegativeInt(v any) (int, bool) {
+	var n int
+	switch val := v.(type) {
+	case float64:
+		n = int(val)
+	case int:
+		n = val
+	case int32:
+		n = int(val)
+	case int64:
+		n = int(val)
+	default:
+		return 0, false
+	}
+	if n < 0 {
+		n = 0
+	}
+	return n, true
+}
+
+// NormalizeMultiplexLegacy flattens legacy VLESS/VMess "settings.vnext" objects
+// and migrates deprecated outbound-level "mux" objects into "settings.multiplex".
+func NormalizeMultiplexLegacy(outbound map[string]any) bool {
+	if outbound == nil {
+		return false
+	}
+	protocol, _ := outbound["protocol"].(string)
+	if !strings.EqualFold(protocol, "vless") && !strings.EqualFold(protocol, "vmess") {
+		return false
+	}
+	settings, ok := outbound["settings"].(map[string]any)
+	if !ok || settings == nil {
+		return false
+	}
+
+	changed := false
+	if rawVnext, hasVnext := settings["vnext"]; hasVnext {
+		delete(settings, "vnext")
+		if vnext, ok := rawVnext.([]any); ok && len(vnext) > 0 {
+			if firstDest, ok := vnext[0].(map[string]any); ok {
+				if users, ok := firstDest["users"].([]any); ok && len(users) > 0 {
+					if user, ok := users[0].(map[string]any); ok {
+						for k, v := range user {
+							if _, exists := settings[k]; !exists {
+								settings[k] = v
+							}
+						}
+					}
+				}
+				for k, v := range firstDest {
+					if k == "users" {
+						continue
+					}
+					if _, exists := settings[k]; !exists {
+						settings[k] = v
+					}
+				}
+			}
+		}
+		changed = true
+	}
+
+	if rawMux, hasMux := outbound["mux"]; hasMux {
+		delete(outbound, "mux")
+		changed = true
+		if muxMap, ok := rawMux.(map[string]any); ok {
+			enabled, hasEnabled := muxMap["enabled"].(bool)
+			if !hasEnabled || enabled {
+				if _, hasMultiplex := settings["multiplex"]; !hasMultiplex {
+					multiplex := map[string]any{}
+					maxInner := 0
+					xudpMaxInner := 0
+					if v, ok := nonNegativeInt(muxMap["maxInnerConns"]); ok {
+						maxInner = v
+					} else if v, ok := nonNegativeInt(muxMap["concurrency"]); ok {
+						maxInner = v
+					}
+					if v, ok := nonNegativeInt(muxMap["xudpMaxInnerConns"]); ok {
+						xudpMaxInner = v
+					} else if v, ok := nonNegativeInt(muxMap["xudpConcurrency"]); ok {
+						xudpMaxInner = v
+					}
+					if maxInner > 0 {
+						multiplex["maxInnerConns"] = maxInner
+					}
+					if xudpMaxInner > 0 {
+						multiplex["xudpMaxInnerConns"] = xudpMaxInner
+					}
+					if maxInner > 0 || xudpMaxInner > 0 {
+						if v, ok := muxMap["xudpProxyUDP443"].(string); ok && v != "" {
+							multiplex["xudpProxyUDP443"] = v
+						}
+						if v, ok := nonNegativeInt(muxMap["maxReuseTimes"]); ok && v > 0 {
+							multiplex["maxReuseTimes"] = v
+						}
+						if v, ok := nonNegativeInt(muxMap["xudpMaxReuseTimes"]); ok && v > 0 {
+							multiplex["xudpMaxReuseTimes"] = v
+						}
+						settings["multiplex"] = multiplex
+					}
+				}
+			}
+		}
+	}
+
 	return changed
 }
 
@@ -487,6 +654,9 @@ func NormalizeOutboundsJSON(raw json_util.RawMessage) (json_util.RawMessage, boo
 	changed := false
 	for _, outbound := range outbounds {
 		if NormalizeFreedomStrategy(outbound) {
+			changed = true
+		}
+		if NormalizeMultiplexLegacy(outbound) {
 			changed = true
 		}
 		if NormalizeFreedomLegacyMasks(outbound) {

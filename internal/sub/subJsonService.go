@@ -258,7 +258,7 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 
 		switch inboundCopy.Protocol {
 		case "vmess":
-			newOutbounds = append(newOutbounds, localJson.genVnext(&inboundCopy, streamSettings, client, ""))
+			newOutbounds = append(newOutbounds, localJson.genVnext(&inboundCopy, streamSettings, newStream, client, ""))
 		case "vless":
 			var vlessSettings model.VLESSSettings
 			_ = json.Unmarshal([]byte(inboundCopy.Settings), &vlessSettings)
@@ -269,7 +269,7 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 			}
 
 			newOutbounds = append(newOutbounds,
-				localJson.genVnext(&inboundCopy, streamSettings, client, enc))
+				localJson.genVnext(&inboundCopy, streamSettings, newStream, client, enc))
 		case "trojan", "shadowsocks":
 			newOutbounds = append(newOutbounds, localJson.genServer(&inboundCopy, streamSettings, client))
 		case "hysteria":
@@ -303,10 +303,6 @@ func (s *SubJsonService) genMasque(inbound *model.Inbound, newStream map[string]
 
 	outbound.Protocol = "masque"
 	outbound.Tag = "proxy"
-
-	if s.mux != "" {
-		outbound.Mux = json_util.RawMessage(s.mux)
-	}
 
 	address := inbound.Listen
 	if address == "" || address == "0.0.0.0" {
@@ -390,10 +386,6 @@ func (s *SubJsonService) genHy(inbound *model.Inbound, newStream map[string]any,
 
 	outbound.Protocol = string(inbound.Protocol)
 	outbound.Tag = "proxy"
-
-	if s.mux != "" {
-		outbound.Mux = json_util.RawMessage(s.mux)
-	}
 
 	var settings, stream map[string]any
 	json.Unmarshal([]byte(inbound.Settings), &settings)
@@ -586,60 +578,105 @@ func (s *SubJsonService) realityData(rData map[string]interface{}) map[string]in
 	return rltyData
 }
 
-func (s *SubJsonService) genVnext(inbound *model.Inbound, streamSettings json_util.RawMessage, client model.Client, encryption string) json_util.RawMessage {
-	outbound := Outbound{}
-	usersData := make([]UserVnext, 1)
+func (s *SubJsonService) genVnext(inbound *model.Inbound, streamSettings json_util.RawMessage, streamMap map[string]any, client model.Client, encryption string) json_util.RawMessage {
+	outbound := Outbound{
+		Protocol:       string(inbound.Protocol),
+		Tag:            "proxy",
+		StreamSettings: streamSettings,
+		Settings: OutboundSettings{
+			Address: inbound.Listen,
+			Port:    inbound.Port,
+			Level:   8,
+			ID:      client.ID,
+		},
+	}
 
-	usersData[0].ID = client.ID
-	usersData[0].Level = 8
 	if inbound.Protocol == model.VMESS {
-		usersData[0].Security = client.Security
+		outbound.Settings.Security = client.Security
 	}
 	if inbound.Protocol == model.VLESS {
-		usersData[0].Flow = client.Flow
+		outbound.Settings.Flow = client.Flow
 		if encryption == "" {
 			encryption = "none"
 		}
-		usersData[0].Encryption = encryption
+		outbound.Settings.Encryption = encryption
 	}
-
-	vnextData := make([]VnextSetting, 1)
-	vnextData[0] = VnextSetting{
-		Address: inbound.Listen,
-		Port:    inbound.Port,
-		Users:   usersData,
-	}
-
-	outbound.Protocol = string(inbound.Protocol)
-	outbound.Tag = "proxy"
-	if s.mux != "" {
-		outbound.Mux = json_util.RawMessage(s.mux)
-	}
-	outbound.StreamSettings = streamSettings
-	outbound.Settings = OutboundSettings{
-		Vnext: vnextData,
+	if s.mux != "" && (inbound.Protocol == model.VMESS || (inbound.Protocol == model.VLESS && client.Flow == "")) {
+		if network, _ := streamMap["network"].(string); network != "xhttp" && network != "splithttp" {
+			outbound.Settings.Multiplex = parseSubJsonMultiplex(s.mux, network)
+		}
 	}
 
 	result, _ := json.MarshalIndent(outbound, "", "  ")
 	return result
 }
 
-func (s *SubJsonService) genServer(inbound *model.Inbound, streamSettings json_util.RawMessage, client model.Client) json_util.RawMessage {
-	outbound := Outbound{}
+func parseSubJsonMultiplex(muxJSON string, network string) *MultiplexSetting {
+	if strings.TrimSpace(muxJSON) == "" {
+		return nil
+	}
+	var raw map[string]any
+	if json.Unmarshal([]byte(muxJSON), &raw) != nil || len(raw) == 0 {
+		return nil
+	}
+	if enabled, hasEnabled := raw["enabled"].(bool); hasEnabled && !enabled {
+		return nil
+	}
 
-	serverData := make([]ServerSetting, 1)
-	serverData[0] = ServerSetting{
-		Address:  inbound.Listen,
-		Port:     inbound.Port,
-		Level:    8,
-		Password: client.Password,
+	int32Field := func(keys ...string) int32 {
+		for _, k := range keys {
+			switch v := raw[k].(type) {
+			case float64:
+				if v < 0 {
+					return 0
+				}
+				return int32(v)
+			case int:
+				if v < 0 {
+					return 0
+				}
+				return int32(v)
+			}
+		}
+		return 0
+	}
+
+	maxInner := int32Field("maxInnerConns", "concurrency")
+	xudpMaxInner := int32Field("xudpMaxInnerConns", "xudpConcurrency")
+	if maxInner == 0 && xudpMaxInner == 0 {
+		return nil
+	}
+	udp443, _ := raw["xudpProxyUDP443"].(string)
+	if network == "xdrive" && udp443 == "skip" {
+		udp443 = "reject"
+	}
+	return &MultiplexSetting{
+		MaxInnerConns:     maxInner,
+		XudpMaxInnerConns: xudpMaxInner,
+		XudpProxyUDP443:   udp443,
+		MaxReuseTimes:     int32Field("maxReuseTimes"),
+		XudpMaxReuseTimes: int32Field("xudpMaxReuseTimes"),
+	}
+}
+
+func (s *SubJsonService) genServer(inbound *model.Inbound, streamSettings json_util.RawMessage, client model.Client) json_util.RawMessage {
+	outbound := Outbound{
+		Protocol:       string(inbound.Protocol),
+		Tag:            "proxy",
+		StreamSettings: streamSettings,
+		Settings: OutboundSettings{
+			Address:  inbound.Listen,
+			Port:     inbound.Port,
+			Level:    8,
+			Password: client.Password,
+		},
 	}
 
 	if inbound.Protocol == model.Shadowsocks {
 		var inboundSettings map[string]interface{}
 		json.Unmarshal([]byte(inbound.Settings), &inboundSettings)
 		method, _ := inboundSettings["method"].(string)
-		serverData[0].Method = method
+		outbound.Settings.Method = method
 
 		clientPwd := client.Password
 		if client.SSPassword != "" {
@@ -650,26 +687,16 @@ func (s *SubJsonService) genServer(inbound *model.Inbound, streamSettings json_u
 		if strings.HasPrefix(method, "2022") {
 			if serverPassword, ok := inboundSettings["password"].(string); ok {
 				if clientPwd != "" {
-					serverData[0].Password = fmt.Sprintf("%s:%s", serverPassword, clientPwd)
+					outbound.Settings.Password = fmt.Sprintf("%s:%s", serverPassword, clientPwd)
 				} else {
-					serverData[0].Password = serverPassword
+					outbound.Settings.Password = serverPassword
 				}
 			}
 		} else if clientPwd != "" {
-			serverData[0].Password = clientPwd
+			outbound.Settings.Password = clientPwd
 		} else if serverPassword, ok := inboundSettings["password"].(string); ok {
-			serverData[0].Password = serverPassword
+			outbound.Settings.Password = serverPassword
 		}
-	}
-
-	outbound.Protocol = string(inbound.Protocol)
-	outbound.Tag = "proxy"
-	if s.mux != "" {
-		outbound.Mux = json_util.RawMessage(s.mux)
-	}
-	outbound.StreamSettings = streamSettings
-	outbound.Settings = OutboundSettings{
-		Servers: serverData,
 	}
 
 	result, _ := json.MarshalIndent(outbound, "", "  ")
@@ -680,40 +707,30 @@ type Outbound struct {
 	Protocol       string                 `json:"protocol"`
 	Tag            string                 `json:"tag"`
 	StreamSettings json_util.RawMessage   `json:"streamSettings"`
-	Mux            json_util.RawMessage   `json:"mux,omitempty"`
 	ProxySettings  map[string]interface{} `json:"proxySettings,omitempty"`
 	Settings       OutboundSettings       `json:"settings,omitempty"`
 }
 
+type MultiplexSetting struct {
+	MaxInnerConns     int32  `json:"maxInnerConns,omitempty"`
+	XudpMaxInnerConns int32  `json:"xudpMaxInnerConns,omitempty"`
+	XudpProxyUDP443   string `json:"xudpProxyUDP443,omitempty"`
+	MaxReuseTimes     int32  `json:"maxReuseTimes,omitempty"`
+	XudpMaxReuseTimes int32  `json:"xudpMaxReuseTimes,omitempty"`
+}
+
 type OutboundSettings struct {
-	Vnext   []VnextSetting  `json:"vnext,omitempty"`
-	Servers []ServerSetting `json:"servers,omitempty"`
-	Version int             `json:"version,omitempty"`
-	Address string          `json:"address,omitempty"`
-	Port    int             `json:"port,omitempty"`
-}
-
-type VnextSetting struct {
-	Address string      `json:"address"`
-	Port    int         `json:"port"`
-	Users   []UserVnext `json:"users"`
-}
-
-type UserVnext struct {
-	Encryption string `json:"encryption,omitempty"`
-	Flow       string `json:"flow,omitempty"`
-	ID         string `json:"id"`
-	Security   string `json:"security,omitempty"`
-	Level      int    `json:"level"`
-}
-
-type ServerSetting struct {
-	Password string `json:"password"`
-	Level    int    `json:"level"`
-	Address  string `json:"address"`
-	Port     int    `json:"port"`
-	Flow     string `json:"flow,omitempty"`
-	Method   string `json:"method,omitempty"`
+	Version    int               `json:"version,omitempty"`
+	Address    string            `json:"address,omitempty"`
+	Port       int               `json:"port,omitempty"`
+	Level      int               `json:"level,omitempty"`
+	ID         string            `json:"id,omitempty"`
+	Flow       string            `json:"flow,omitempty"`
+	Encryption string            `json:"encryption,omitempty"`
+	Security   string            `json:"security,omitempty"`
+	Password   string            `json:"password,omitempty"`
+	Method     string            `json:"method,omitempty"`
+	Multiplex  *MultiplexSetting `json:"multiplex,omitempty"`
 }
 
 func (s *SubJsonService) genWireguard(inbound *model.Inbound, client model.Client) json_util.RawMessage {

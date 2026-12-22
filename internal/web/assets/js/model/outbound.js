@@ -965,7 +965,19 @@ class UdpMask extends CommonClass {
             case 'header-dns':
                 return {domain: settings.domain || ''};
             case 'xdns':
-                return { resolvers: Array.isArray(settings.resolvers) ? settings.resolvers : [], domains: Array.isArray(settings.domains) ? settings.domains : [], extraPoll: settings.extraPoll ?? 0 };
+                return {
+                    resolvers: Array.isArray(settings.resolvers) ? settings.resolvers : [],
+                    domains: Array.isArray(settings.domains) ? settings.domains.map(d => {
+                        if (typeof d === 'string') return { names: [d], types: [], edns0: 1232, alphabet: '' };
+                        return {
+                            names: Array.isArray(d?.names) ? d.names : (d?.name ? [d.name] : []),
+                            types: Array.isArray(d?.types) ? d.types : [],
+                            edns0: d?.edns0 ?? 1232,
+                            alphabet: d?.alphabet || '',
+                        };
+                    }) : [],
+                    extraPoll: settings.extraPoll ?? 0
+                };
             case 'header-custom':
                 return { randRange: settings.randRange || '', client: Array.isArray(settings.client) ? settings.client : [], server: Array.isArray(settings.server) ? settings.server : [] };
             case 'noise':
@@ -976,6 +988,18 @@ class UdpMask extends CommonClass {
                 return {ip: settings.ip || '', id: settings.id ?? 0};
             case 'udpHop':
                 return { ports: settings.ports || '', interval: settings.interval || '' };
+            case 'turn':
+                return {
+                    servers: Array.isArray(settings.servers) && settings.servers.length > 0 ? settings.servers.map(s => ({
+                        server: s?.server || '',
+                        username: s?.username || '',
+                        password: s?.password || '',
+                    })) : [{ server: '', username: '', password: '' }],
+                    timeout: settings.timeout ?? 0,
+                    lifetime: settings.lifetime ?? 0,
+                    idle: settings.idle ?? 0,
+                    noChannelBind: !!settings.noChannelBind,
+                };
             case 'realm':
                 return {
                     url: settings.url || '',
@@ -1010,6 +1034,27 @@ class UdpMask extends CommonClass {
         let settings = this.settings;
         if (this.type === 'sudoku') {
             settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        } else if (this.type === 'xdns' && Array.isArray(settings?.domains)) {
+            settings = {
+                ...settings,
+                domains: settings.domains.map(d => ({
+                    ...d,
+                    alphabet: d?.alphabet ? d.alphabet : undefined,
+                })),
+            };
+        } else if (this.type === 'turn') {
+            const turn = {
+                servers: Array.isArray(settings.servers) ? settings.servers.map(s => ({
+                    server: s?.server || '',
+                    username: s?.username || '',
+                    password: s?.password || '',
+                })) : [],
+            };
+            if (settings.timeout > 0) turn.timeout = settings.timeout;
+            if (settings.lifetime > 0) turn.lifetime = settings.lifetime;
+            if (settings.idle > 0) turn.idle = settings.idle;
+            if (settings.noChannelBind) turn.noChannelBind = true;
+            settings = turn;
         }
         return {
             type: this.type,
@@ -1019,7 +1064,7 @@ class UdpMask extends CommonClass {
 
     get order() {
         const type = (this.type || '').toLowerCase();
-        if (type === 'udphop' || type === 'xicmp') return 3;
+        if (type === 'udphop' || type === 'xicmp' || type === 'turn') return 3;
         if (type === 'xdns') return 2;
         if (type === 'realm') return 1;
         return 0;
@@ -1063,6 +1108,30 @@ class TcpMask extends CommonClass {
                     texturesValue: profile.texturesValue || '',
                     texturesSignature: profile.texturesSignature || '',
                 })) : [],
+                protocolVersion: settings.protocolVersion || 0,
+                noPadding: !!settings.noPadding || (Array.isArray(settings.paddings) && settings.paddings.length === 0),
+                paddings: Array.isArray(settings.paddings) ? settings.paddings.map(t => ({
+                    length: t?.length || '',
+                    direction: t?.direction || 'c2s',
+                    delay: t?.delay || '',
+                })) : [],
+                dataChannel: settings.dataChannel || '',
+                paddingChannel: settings.paddingChannel || '',
+                yggdrasil: {
+                    enabled: !!settings.yggdrasil,
+                    api: settings.yggdrasil?.api || '',
+                    username: settings.yggdrasil?.username || '',
+                    password: settings.yggdrasil?.password || '',
+                    player: settings.yggdrasil?.player || '',
+                    allow: Array.isArray(settings.yggdrasil?.allow) ? settings.yggdrasil.allow.map(a => ({
+                        uuid: a?.uuid || '',
+                        name: a?.name || '',
+                    })) : [],
+                },
+            };
+        } else if (type === 'proxy-protocol') {
+            return {
+                version: settings.version || 2,
             };
         } else if (type === 'fragment') {
             return {
@@ -1118,10 +1187,68 @@ class TcpMask extends CommonClass {
         }
     }
 
+    addPadding() {
+        if (!this.settings) this.settings = {};
+        if (!Array.isArray(this.settings.paddings)) this.settings.paddings = [];
+        this.settings.paddings.push({ length: '', direction: 'c2s', delay: '' });
+    }
+
+    delPadding(index) {
+        if (Array.isArray(this.settings?.paddings)) {
+            this.settings.paddings.splice(index, 1);
+        }
+    }
+
+    addYggdrasilAllow() {
+        if (!this.settings) this.settings = {};
+        if (!this.settings.yggdrasil) this.settings.yggdrasil = { enabled: true, api: '', username: '', password: '', player: '', allow: [] };
+        if (!Array.isArray(this.settings.yggdrasil.allow)) this.settings.yggdrasil.allow = [];
+        this.settings.yggdrasil.allow.push({ uuid: '', name: '' });
+    }
+
+    delYggdrasilAllow(index) {
+        if (Array.isArray(this.settings?.yggdrasil?.allow)) {
+            this.settings.yggdrasil.allow.splice(index, 1);
+        }
+    }
+
     toJson() {
         let settings = this.settings;
         if (this.type === 'sudoku') {
             settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        } else if (this.type === 'proxy-protocol') {
+            settings = { version: Number(settings?.version) || 2 };
+        } else if (this.type === 'xmc' && settings) {
+            const out = {
+                hostname: settings.hostname || undefined,
+                password: (!settings.yggdrasil?.enabled && settings.password) ? settings.password : undefined,
+                profiles: Array.isArray(settings.profiles) && settings.profiles.length > 0 ? settings.profiles : undefined,
+                protocolVersion: Number(settings.protocolVersion) > 0 ? Number(settings.protocolVersion) : undefined,
+                noPadding: settings.noPadding ? true : undefined,
+                paddings: (!settings.noPadding && Array.isArray(settings.paddings) && settings.paddings.length > 0)
+                    ? settings.paddings.map(t => ({
+                        length: t.length || '',
+                        direction: t.direction || 'c2s',
+                        delay: t.delay || undefined,
+                    })) : undefined,
+                dataChannel: settings.dataChannel || undefined,
+                paddingChannel: settings.paddingChannel || undefined,
+            };
+            if (settings.yggdrasil?.enabled) {
+                const allow = Array.isArray(settings.yggdrasil.allow)
+                    ? settings.yggdrasil.allow.filter(a => a && a.uuid).map(a => ({
+                        uuid: a.uuid,
+                        name: a.name || undefined,
+                    })) : [];
+                out.yggdrasil = {
+                    api: settings.yggdrasil.api || '',
+                    username: settings.yggdrasil.username || undefined,
+                    password: settings.yggdrasil.password || undefined,
+                    player: settings.yggdrasil.player || undefined,
+                    allow: allow.length > 0 ? allow : undefined,
+                };
+            }
+            settings = Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
         }
         return {type: this.type, settings};
     }
@@ -1195,7 +1322,7 @@ class QuicParams extends CommonClass {
         const powers = { b: -2, bps: -2, k: -1, kb: -1, kbps: -1, m: 0, mb: 0, mbps: 0, g: 1, gb: 1, gbps: 1, t: 2, tb: 2, tbps: 2 };
         const power = powers[match[2] || bareUnit];
         if (power === undefined) return 0;
-        return Number((parseFloat(match[1]) * Math.pow(1024, power)).toPrecision(6));
+        return Number((parseFloat(match[1]) * Math.pow(1000, power)).toPrecision(6));
     }
 
     static fromJson(json = {}) {
@@ -1551,31 +1678,54 @@ class StreamSettings extends CommonClass {
 }
 
 class Mux extends CommonClass {
-    constructor(enabled = false, concurrency = 128, xudpConcurrency = 16, xudpProxyUDP443 = "reject") {
+    constructor(
+        enabled = false,
+        maxInnerConns = 128,
+        xudpMaxInnerConns = 16,
+        xudpProxyUDP443 = "reject",
+        maxReuseTimes = 0,
+        xudpMaxReuseTimes = 0,
+    ) {
         super();
         this.enabled = enabled;
-        this.concurrency = concurrency;
-        this.xudpConcurrency = xudpConcurrency;
-        this.xudpProxyUDP443 = xudpProxyUDP443;
+        this.maxInnerConns = Math.max(0, Number(maxInnerConns) || 0);
+        this.xudpMaxInnerConns = Math.max(0, Number(xudpMaxInnerConns) || 0);
+        this.xudpProxyUDP443 = xudpProxyUDP443 || "reject";
+        this.maxReuseTimes = Math.max(0, Number(maxReuseTimes) || 0);
+        this.xudpMaxReuseTimes = Math.max(0, Number(xudpMaxReuseTimes) || 0);
     }
 
     static fromJson(json = {}) {
-        if (Object.keys(json).length === 0) return undefined;
+        if (!json || Object.keys(json).length === 0) return undefined;
+        const maxInner = json.maxInnerConns ?? json.concurrency ?? 0;
+        const xudpMaxInner = json.xudpMaxInnerConns ?? json.xudpConcurrency ?? 0;
+        const enabled = json.enabled !== undefined
+            ? (!!json.enabled && (maxInner > 0 || xudpMaxInner > 0))
+            : (maxInner > 0 || xudpMaxInner > 0);
         return new Mux(
-            json.enabled,
-            json.concurrency,
-            json.xudpConcurrency,
-            json.xudpProxyUDP443,
+            enabled,
+            Math.max(0, maxInner),
+            Math.max(0, xudpMaxInner),
+            json.xudpProxyUDP443 || "reject",
+            Math.max(0, json.maxReuseTimes ?? 0),
+            Math.max(0, json.xudpMaxReuseTimes ?? 0),
         );
     }
 
-    toJson() {
-        return {
-            enabled: this.enabled,
-            concurrency: this.concurrency,
-            xudpConcurrency: this.xudpConcurrency,
-            xudpProxyUDP443: this.xudpProxyUDP443,
-        };
+    toJson(network = '') {
+        if (!this.enabled) return undefined;
+        const maxInner = Math.max(0, Number(this.maxInnerConns) || 0);
+        const xudpMaxInner = Math.max(0, Number(this.xudpMaxInnerConns) || 0);
+        if (maxInner === 0 && xudpMaxInner === 0) return undefined;
+        let udp443 = this.xudpProxyUDP443 || "reject";
+        if (network === 'xdrive' && udp443 === 'skip') udp443 = 'reject';
+        const out = {};
+        if (maxInner > 0) out.maxInnerConns = maxInner;
+        if (xudpMaxInner > 0) out.xudpMaxInnerConns = xudpMaxInner;
+        out.xudpProxyUDP443 = udp443;
+        if (this.maxReuseTimes > 0) out.maxReuseTimes = this.maxReuseTimes;
+        if (this.xudpMaxReuseTimes > 0) out.xudpMaxReuseTimes = this.xudpMaxReuseTimes;
+        return out;
     }
 }
 
@@ -1672,6 +1822,13 @@ class Outbound extends CommonClass {
                     added.settings = added._getDefaultSettings('fragment', fragSettings);
                 }
             }
+            const ppVersion = Number(json.settings.proxyProtocol);
+            if ((ppVersion === 1 || ppVersion === 2) &&
+                !(stream.finalmask?.tcp || []).some(m => (m.type || '').toLowerCase() === 'proxy-protocol')) {
+                stream.addTcpMask('proxy-protocol');
+                const added = stream.finalmask.tcp[stream.finalmask.tcp.length - 1];
+                added.settings = { version: ppVersion };
+            }
         }
         return new Outbound(
             json.tag,
@@ -1679,7 +1836,7 @@ class Outbound extends CommonClass {
             Outbound.Settings.fromJson(json.protocol, json.settings),
             stream,
             json.sendThrough,
-            Mux.fromJson(json.mux),
+            Mux.fromJson(json.settings?.multiplex || json.mux),
         )
     }
 
@@ -2166,7 +2323,7 @@ class Outbound extends CommonClass {
     }
 
     canEnableMux() {
-        if (this.settings.flow && this.settings.flow !== '') {
+        if (this.protocol === Protocols.VLESS && this.settings.flow && this.settings.flow !== '') {
             this.mux.enabled = false;
             return false;
         }
@@ -2175,15 +2332,10 @@ class Outbound extends CommonClass {
             return false;
         }
 
-        // Allow Mux only for these protocols
+        // Xray-core v26.12.22 moved Multiplex into VLESS & VMess settings
         return [
             Protocols.VMess,
             Protocols.VLESS,
-            Protocols.Trojan,
-            Protocols.Shadowsocks,
-            Protocols.HTTP,
-            Protocols.Socks,
-            Protocols.Hysteria
         ].includes(this.protocol);
     }
 
@@ -2230,13 +2382,20 @@ class Outbound extends CommonClass {
         if (this.protocol === Protocols.VLESS && !this.canEnableTlsFlow() && settingsOut) {
             delete settingsOut.flow;
         }
+        if ([Protocols.VMess, Protocols.VLESS].includes(this.protocol) && settingsOut) {
+            if (this.mux?.enabled && this.canEnableMux()) {
+                const mp = this.mux.toJson(this.stream?.network);
+                if (mp) settingsOut.multiplex = mp;
+            } else {
+                delete settingsOut.multiplex;
+            }
+        }
         return {
             tag: this.tag == '' ? undefined : this.tag,
             protocol: this.protocol,
             settings: settingsOut,
             streamSettings: stream,
             sendThrough: this.sendThrough != "" ? this.sendThrough : undefined,
-            mux: this.mux?.enabled && this.canEnableMux() ? this.mux : undefined,
         };
     }
 }
@@ -2325,23 +2484,24 @@ Outbound.FreedomSettings = class extends CommonClass {
         redirect = '',
         fragment = {},
         noises = [],
-        finalRules = []
+        firewall = []
     ) {
         super();
         this.domainStrategy = domainStrategy;
         this.redirect = redirect;
         this.fragment = fragment;
         this.noises = noises;
-        this.finalRules = finalRules;
+        this.firewall = firewall;
     }
 
     static fromJson(json = {}) {
+        const rules = Array.isArray(json.firewall) ? json.firewall : json.finalRules;
         return new Outbound.FreedomSettings(
             json.domainStrategy,
             json.redirect,
             json.fragment ? Outbound.FreedomSettings.Fragment.fromJson(json.fragment) : undefined,
             json.noises ? json.noises.map(noise => Outbound.FreedomSettings.Noise.fromJson(noise)) : undefined,
-            json.finalRules ? json.finalRules.map(rule => Outbound.FreedomSettings.FinalRule.fromJson(rule)) : undefined,
+            rules ? rules.map(rule => Outbound.FreedomSettings.FinalRule.fromJson(rule)) : undefined,
         );
     }
 
@@ -2353,18 +2513,26 @@ Outbound.FreedomSettings = class extends CommonClass {
         this.noises.splice(index, 1);
     }
 
+    addFirewallRule() {
+        this.firewall.push(new Outbound.FreedomSettings.FinalRule());
+    }
+
+    delFirewallRule(index) {
+        this.firewall.splice(index, 1);
+    }
+
     addFinalRule() {
-        this.finalRules.push(new Outbound.FreedomSettings.FinalRule());
+        this.addFirewallRule();
     }
 
     delFinalRule(index) {
-        this.finalRules.splice(index, 1);
+        this.delFirewallRule(index);
     }
 
     toJson() {
         return {
             redirect: ObjectUtil.isEmpty(this.redirect) ? undefined : this.redirect,
-            finalRules: this.finalRules.length === 0 ? undefined : Outbound.FreedomSettings.FinalRule.toJsonArray(this.finalRules),
+            firewall: this.firewall.length === 0 ? undefined : Outbound.FreedomSettings.FinalRule.toJsonArray(this.firewall),
         };
     }
 };
@@ -2376,7 +2544,8 @@ Outbound.FreedomSettings.FinalRule = class extends CommonClass {
         port = '',
         ip = [],
         delay = '',
-        logLevel = ''
+        logLevel = '',
+        reply = { type: '', customResponseData: '' }
     ) {
         super();
         this.action = action;
@@ -2385,6 +2554,7 @@ Outbound.FreedomSettings.FinalRule = class extends CommonClass {
         this.ip = ip;
         this.delay = delay;
         this.logLevel = logLevel;
+        this.reply = reply || { type: '', customResponseData: '' };
     }
 
     static fromJson(json = {}) {
@@ -2402,13 +2572,14 @@ Outbound.FreedomSettings.FinalRule = class extends CommonClass {
             json.port || '',
             ipList,
             json.delay || json.blockDelay || '',
-            json.logLevel || ''
+            json.logLevel || '',
+            json.reply ? { type: json.reply.type || '', customResponseData: json.reply.customResponseData || '' } : { type: '', customResponseData: '' }
         );
     }
 
     toJson() {
         const block = this.action === 'block';
-        return {
+        const out = {
             action: this.action,
             network: this.network ? this.network.split(',').map(s => s.trim()).filter(Boolean) : undefined,
             port: ObjectUtil.isEmpty(this.port) ? undefined : this.port,
@@ -2416,6 +2587,13 @@ Outbound.FreedomSettings.FinalRule = class extends CommonClass {
             delay: block && !ObjectUtil.isEmpty(this.delay) ? this.delay : undefined,
             logLevel: block && !ObjectUtil.isEmpty(this.logLevel) ? this.logLevel : undefined,
         };
+        if (block && this.reply && !ObjectUtil.isEmpty(this.reply.type)) {
+            out.reply = { type: this.reply.type };
+            if (this.reply.type === 'custom' && !ObjectUtil.isEmpty(this.reply.customResponseData)) {
+                out.reply.customResponseData = this.reply.customResponseData;
+            }
+        }
+        return out;
     }
 };
 
@@ -2599,22 +2777,30 @@ Outbound.VmessSettings = class extends CommonClass {
     }
 
     static fromJson(json = {}) {
-        if (ObjectUtil.isArrEmpty(json.vnext)) return new Outbound.VmessSettings();
+        if (!ObjectUtil.isArrEmpty(json.vnext)) {
+            const vnext = json.vnext[0] || {};
+            const user = Array.isArray(vnext.users) && vnext.users.length > 0 ? vnext.users[0] : {};
+            return new Outbound.VmessSettings(
+                vnext.address,
+                vnext.port,
+                user.id,
+                user.security,
+            );
+        }
         return new Outbound.VmessSettings(
-            json.vnext[0].address,
-            json.vnext[0].port,
-            json.vnext[0].users[0].id,
-            json.vnext[0].users[0].security,
+            json.address,
+            json.port,
+            json.id,
+            json.security,
         );
     }
 
     toJson() {
         return {
-            vnext: [{
-                address: this.address,
-                port: this.port,
-                users: [{id: this.id, security: this.security}],
-            }],
+            address: this.address,
+            port: this.port,
+            id: this.id,
+            security: this.security,
         };
     }
 };
@@ -2633,17 +2819,18 @@ Outbound.VLESSSettings = class extends CommonClass {
     }
 
     static fromJson(json = {}) {
-        if (ObjectUtil.isArrEmpty(json.vnext)) return new Outbound.VLESSSettings();
+        const vnext = !ObjectUtil.isArrEmpty(json.vnext) ? json.vnext[0] : null;
+        const user = vnext ? (Array.isArray(vnext.users) && vnext.users.length > 0 ? vnext.users[0] : {}) : json;
         return new Outbound.VLESSSettings(
-            json.address,
-            json.port,
-            json.id,
-            json.flow,
-            json.encryption,
-            json.reverse?.tag,
-            ReverseSniffing.fromJson(json.reverse?.sniffing || {}),
-            json.testpre || 0,
-            json.testseed && json.testseed.length >= 4 ? json.testseed : [900, 500, 900, 256]
+            vnext ? vnext.address : json.address,
+            vnext ? vnext.port : json.port,
+            user.id,
+            user.flow,
+            user.encryption,
+            user.reverse?.tag,
+            ReverseSniffing.fromJson(user.reverse?.sniffing || {}),
+            user.testpre || 0,
+            user.testseed && user.testseed.length >= 4 ? user.testseed : [900, 500, 900, 256]
         );
     }
 

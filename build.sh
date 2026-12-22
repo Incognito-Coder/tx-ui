@@ -10,7 +10,7 @@ set -euo pipefail
 TARGETS=("host")
 PACKAGE=0
 DOWNLOAD_ASSETS=0
-XRAY_VERSION="v26.11.9"
+XRAY_VERSION="v26.12.22"
 MTG_VERSION="1.16.0"
 CGO_MODE="auto"
 OUTPUT_DIR="build"
@@ -37,7 +37,7 @@ Arguments:
 Options:
   -p, --package              Bundle the binary, service files, Xray-core, mtg, and geodata into release archive.
   --download-assets          Download runtime assets into staging bin/ without creating a compressed archive.
-  --xray-version <version>   Xray-core release version to bundle (default: v26.11.9).
+  --xray-version <version>   Xray-core release version to bundle (default: v26.12.22).
   --mtg-version <version>    mtg-multi release version to bundle (default: 1.16.0).
   --cgo <auto|1|0>           CGO compilation mode (default: auto).
                              - auto: Prefer static musl / zig cross-compiler for Linux (OpenWrt compatible), else host compiler / pure Go.

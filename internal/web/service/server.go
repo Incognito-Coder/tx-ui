@@ -176,7 +176,7 @@ type Release struct {
 	Prerelease bool   `json:"prerelease"`
 }
 
-const minSupportedXrayVersion = "26.11.9"
+const minSupportedXrayVersion = "26.12.22"
 
 func validateXrayVersion(rawVersion string) error {
 	versionTag := strings.TrimSpace(strings.TrimPrefix(rawVersion, "v"))

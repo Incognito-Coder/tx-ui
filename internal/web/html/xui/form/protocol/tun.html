@@ -28,6 +28,18 @@
         <template slot="label">
             <a-tooltip>
                 <template slot="title">
+                    <span>{{ i18n "pages.xray.tun.guidDesc" }}</span>
+                </template>
+                {{ i18n "pages.xray.tun.guid" }}
+                <a-icon type="question-circle"></a-icon>
+            </a-tooltip>
+        </template>
+        <a-input placeholder="{01234567-89ab-cdef-0123-456789abcdef}" v-model.trim="inbound.settings.guid"></a-input>
+    </a-form-item>
+    <a-form-item>
+        <template slot="label">
+            <a-tooltip>
+                <template slot="title">
                     <span>{{ i18n "pages.xray.tun.mtuDesc" }}</span>
                 </template>
                 MTU

@@ -13,7 +13,7 @@
 </a-form-item>
 <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.domains" }}'>
     <a-icon type="plus" type="primary" size="small"
-        @click="{{.}}.settings.domains.push({names: [], types: [], edns0: 1232})" />
+        @click="{{.}}.settings.domains.push({names: [], types: [], edns0: 1232, alphabet: ''})" />
 </a-form-item>
 <template v-for="(d, dIdx) in {{.}}.settings.domains" :key="'xdns-domain-' + dIdx">
     <a-divider :style="{ margin: '0' }"> {{ i18n "pages.inbounds.stream.finalmask.domains" }} [[ dIdx + 1 ]]
@@ -40,6 +40,17 @@
     </a-form-item>
     <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.edns0" }}'>
         <a-input-number v-model.number="d.edns0" :min="0" :max="4096" placeholder="1232"></a-input-number>
+    </a-form-item>
+    <a-form-item>
+        <template slot="label">
+            <a-tooltip>
+                <template slot="title">
+                    <span>{{ i18n "pages.inbounds.stream.finalmask.alphabetDesc" }}</span>
+                </template>
+                {{ i18n "pages.inbounds.stream.finalmask.alphabet" }} <a-icon type="question-circle"></a-icon>
+            </a-tooltip>
+        </template>
+        <a-input v-model.trim="d.alphabet" placeholder="optional custom alphabet"></a-input>
     </a-form-item>
 </template>
 {{end}}
@@ -209,7 +220,39 @@
 {{end}}
 
 {{ define "form/xmcFields" }}
-<a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcYggdrasil" }}'>
+    <a-switch v-model="{{.}}.settings.yggdrasil.enabled"></a-switch>
+</a-form-item>
+<template v-if="{{.}}.settings.yggdrasil.enabled">
+    <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcYggdrasilApi" }}'>
+        <a-input v-model.trim="{{.}}.settings.yggdrasil.api" placeholder="https://skin.example.com/api/yggdrasil"></a-input>
+    </a-form-item>
+    <a-form-item label='{{ i18n "username" }}'>
+        <a-input v-model.trim="{{.}}.settings.yggdrasil.username"></a-input>
+    </a-form-item>
+    <a-form-item label='{{ i18n "password" }}'>
+        <a-input v-model.trim="{{.}}.settings.yggdrasil.password"></a-input>
+    </a-form-item>
+    <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcYggdrasilPlayer" }}'>
+        <a-input v-model.trim="{{.}}.settings.yggdrasil.player" placeholder="optional"></a-input>
+    </a-form-item>
+    <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcYggdrasilAllow" }}'>
+        <a-icon type="plus" type="primary" size="small" @click="{{.}}.addYggdrasilAllow()" />
+    </a-form-item>
+    <template v-for="(a, aIdx) in {{.}}.settings.yggdrasil.allow" :key="'xmc-allow-' + aIdx">
+        <a-divider :style="{ margin: '0' }"> {{ i18n "pages.inbounds.stream.finalmask.xmcYggdrasilAllow" }} [[ aIdx + 1 ]]
+            <a-icon type="delete" @click="() => {{.}}.delYggdrasilAllow(aIdx)"
+                :style="{ color: 'rgb(255, 77, 79)', cursor: 'pointer' }"></a-icon>
+        </a-divider>
+        <a-form-item label="UUID">
+            <a-input v-model.trim="a.uuid"></a-input>
+        </a-form-item>
+        <a-form-item label='{{ i18n "pages.inbounds.stream.general.name" }}'>
+            <a-input v-model.trim="a.name" placeholder="optional"></a-input>
+        </a-form-item>
+    </template>
+</template>
+<a-form-item v-if="!{{.}}.settings.yggdrasil.enabled">
     <template slot="label">
         <a-tooltip>
             <template slot="title">
@@ -232,6 +275,54 @@
     </template>
     <a-input v-model.trim="{{.}}.settings.hostname" placeholder="mc.hypixel.net"></a-input>
 </a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcProtocolVersion" }}'>
+    <a-select v-model.number="{{.}}.settings.protocolVersion" :dropdown-class-name="themeSwitcher.currentTheme">
+        <a-select-option :value="0">Auto / Latest (777 / 26.3)</a-select-option>
+        <a-select-option :value="777">777 (26.3)</a-select-option>
+        <a-select-option :value="776">776 (26.2)</a-select-option>
+        <a-select-option :value="775">775 (26.1)</a-select-option>
+        <a-select-option :value="774">774 (1.21.11)</a-select-option>
+        <a-select-option :value="773">773 (1.21.9)</a-select-option>
+        <a-select-option :value="772">772 (1.21.8)</a-select-option>
+        <a-select-option :value="771">771 (1.21.6)</a-select-option>
+        <a-select-option :value="770">770 (1.21.5)</a-select-option>
+        <a-select-option :value="769">769 (1.21.4)</a-select-option>
+        <a-select-option :value="768">768 (1.21.3)</a-select-option>
+        <a-select-option :value="767">767 (1.21.1)</a-select-option>
+    </a-select>
+</a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcDataChannel" }}'>
+    <a-input v-model.trim="{{.}}.settings.dataChannel" placeholder="xmc:data"></a-input>
+</a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcPaddingChannel" }}'>
+    <a-input v-model.trim="{{.}}.settings.paddingChannel" placeholder="xmc:pad"></a-input>
+</a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcNoPadding" }}'>
+    <a-switch v-model="{{.}}.settings.noPadding"></a-switch>
+</a-form-item>
+<template v-if="!{{.}}.settings.noPadding">
+    <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcPaddings" }}'>
+        <a-icon type="plus" type="primary" size="small" @click="{{.}}.addPadding()" />
+    </a-form-item>
+    <template v-for="(pad, padIdx) in {{.}}.settings.paddings" :key="'xmc-pad-' + padIdx">
+        <a-divider :style="{ margin: '0' }"> {{ i18n "pages.inbounds.stream.finalmask.xmcPaddings" }} [[ padIdx + 1 ]]
+            <a-icon type="delete" @click="() => {{.}}.delPadding(padIdx)"
+                :style="{ color: 'rgb(255, 77, 79)', cursor: 'pointer' }"></a-icon>
+        </a-divider>
+        <a-form-item label='{{ i18n "pages.outbounds.length" }}'>
+            <a-input v-model.trim="pad.length" placeholder="64-256"></a-input>
+        </a-form-item>
+        <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.xmcDirection" }}'>
+            <a-select v-model="pad.direction" :dropdown-class-name="themeSwitcher.currentTheme">
+                <a-select-option value="c2s">c2s (Client -&gt; Server)</a-select-option>
+                <a-select-option value="s2c">s2c (Server -&gt; Client)</a-select-option>
+            </a-select>
+        </a-form-item>
+        <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.delay" }}'>
+            <a-input v-model.trim="pad.delay" placeholder="0 or 10-30"></a-input>
+        </a-form-item>
+    </template>
+</template>
 <a-form-item>
     <template slot="label">
         <a-tooltip>
@@ -264,6 +355,50 @@
         <a-input v-model.trim="p.texturesSignature"></a-input>
     </a-form-item>
 </template>
+{{end}}
+
+{{ define "form/proxyProtocolFields" }}
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.proxyProtocolVersion" }}'>
+    <a-select v-model.number="{{.}}.settings.version" :dropdown-class-name="themeSwitcher.currentTheme">
+        <a-select-option :value="1">v1</a-select-option>
+        <a-select-option :value="2">v2</a-select-option>
+    </a-select>
+</a-form-item>
+{{end}}
+
+{{ define "form/turnFields" }}
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.turnServers" }}'>
+    <a-icon type="plus" type="primary" size="small"
+        @click="{{.}}.settings.servers.push({server: '', username: '', password: ''})" />
+</a-form-item>
+<template v-for="(ts, tsIdx) in {{.}}.settings.servers" :key="'turn-' + tsIdx">
+    <a-divider :style="{ margin: '0' }"> {{ i18n "pages.inbounds.stream.finalmask.turnServer" }} [[ tsIdx + 1 ]]
+        <a-icon type="delete" v-if="{{.}}.settings.servers.length > 1"
+            @click="() => {{.}}.settings.servers.splice(tsIdx, 1)"
+            :style="{ color: 'rgb(255, 77, 79)', cursor: 'pointer' }"></a-icon>
+    </a-divider>
+    <a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.turnServer" }}'>
+        <a-input v-model.trim="ts.server" placeholder="turn:turn.example.com:3478"></a-input>
+    </a-form-item>
+    <a-form-item label='{{ i18n "username" }}'>
+        <a-input v-model.trim="ts.username"></a-input>
+    </a-form-item>
+    <a-form-item label='{{ i18n "password" }}'>
+        <a-input v-model.trim="ts.password"></a-input>
+    </a-form-item>
+</template>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.turnTimeout" }}'>
+    <a-input-number v-model.number="{{.}}.settings.timeout" :min="0" placeholder="0"></a-input-number>
+</a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.turnLifetime" }}'>
+    <a-input-number v-model.number="{{.}}.settings.lifetime" :min="0" placeholder="600"></a-input-number>
+</a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.turnIdle" }}'>
+    <a-input-number v-model.number="{{.}}.settings.idle" :min="0" placeholder="0"></a-input-number>
+</a-form-item>
+<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.turnNoChannelBind" }}'>
+    <a-switch v-model="{{.}}.settings.noChannelBind"></a-switch>
+</a-form-item>
 {{end}}
 
 {{ define "form/fragmentFields" }}

@@ -1514,9 +1514,33 @@ class UdpMask extends XrayCommonClass {
             case 'header-dns':
                 return {domain: settings.domain || ''};
             case 'xdns':
-                return { resolvers: Array.isArray(settings.resolvers) ? settings.resolvers : [], domains: Array.isArray(settings.domains) ? settings.domains : [], extraPoll: settings.extraPoll ?? 0 };
+                return {
+                    resolvers: Array.isArray(settings.resolvers) ? settings.resolvers : [],
+                    domains: Array.isArray(settings.domains) ? settings.domains.map(d => {
+                        if (typeof d === 'string') return { names: [d], types: [], edns0: 1232, alphabet: '' };
+                        return {
+                            names: Array.isArray(d?.names) ? d.names : (d?.name ? [d.name] : []),
+                            types: Array.isArray(d?.types) ? d.types : [],
+                            edns0: d?.edns0 ?? 1232,
+                            alphabet: d?.alphabet || '',
+                        };
+                    }) : [],
+                    extraPoll: settings.extraPoll ?? 0
+                };
             case 'xicmp':
                 return {ip: settings.ip || '', id: settings.id ?? 0};
+            case 'turn':
+                return {
+                    servers: Array.isArray(settings.servers) && settings.servers.length > 0 ? settings.servers.map(s => ({
+                        server: s?.server || '',
+                        username: s?.username || '',
+                        password: s?.password || '',
+                    })) : [{ server: '', username: '', password: '' }],
+                    timeout: settings.timeout ?? 0,
+                    lifetime: settings.lifetime ?? 0,
+                    idle: settings.idle ?? 0,
+                    noChannelBind: !!settings.noChannelBind,
+                };
             case 'mkcp-original':
             case 'header-dtls':
             case 'header-srtp':
@@ -1559,6 +1583,27 @@ class UdpMask extends XrayCommonClass {
         let settings = this.settings;
         if (this.type === 'sudoku') {
             settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        } else if (this.type === 'xdns' && Array.isArray(settings?.domains)) {
+            settings = {
+                ...settings,
+                domains: settings.domains.map(d => ({
+                    ...d,
+                    alphabet: d?.alphabet ? d.alphabet : undefined,
+                })),
+            };
+        } else if (this.type === 'turn') {
+            const turn = {
+                servers: Array.isArray(settings.servers) ? settings.servers.map(s => ({
+                    server: s?.server || '',
+                    username: s?.username || '',
+                    password: s?.password || '',
+                })) : [],
+            };
+            if (settings.timeout > 0) turn.timeout = settings.timeout;
+            if (settings.lifetime > 0) turn.lifetime = settings.lifetime;
+            if (settings.idle > 0) turn.idle = settings.idle;
+            if (settings.noChannelBind) turn.noChannelBind = true;
+            settings = turn;
         }
         return {
             type: this.type,
@@ -1568,7 +1613,7 @@ class UdpMask extends XrayCommonClass {
 
     get order() {
         const type = (this.type || '').toLowerCase();
-        if (type === 'udphop' || type === 'xicmp') return 3;
+        if (type === 'udphop' || type === 'xicmp' || type === 'turn') return 3;
         if (type === 'xdns') return 2;
         if (type === 'realm') return 1;
         return 0;
@@ -1612,6 +1657,30 @@ class TcpMask extends XrayCommonClass {
                     texturesValue: profile.texturesValue || '',
                     texturesSignature: profile.texturesSignature || '',
                 })) : [],
+                protocolVersion: settings.protocolVersion || 0,
+                noPadding: !!settings.noPadding || (Array.isArray(settings.paddings) && settings.paddings.length === 0),
+                paddings: Array.isArray(settings.paddings) ? settings.paddings.map(t => ({
+                    length: t?.length || '',
+                    direction: t?.direction || 'c2s',
+                    delay: t?.delay || '',
+                })) : [],
+                dataChannel: settings.dataChannel || '',
+                paddingChannel: settings.paddingChannel || '',
+                yggdrasil: {
+                    enabled: !!settings.yggdrasil,
+                    api: settings.yggdrasil?.api || '',
+                    username: settings.yggdrasil?.username || '',
+                    password: settings.yggdrasil?.password || '',
+                    player: settings.yggdrasil?.player || '',
+                    allow: Array.isArray(settings.yggdrasil?.allow) ? settings.yggdrasil.allow.map(a => ({
+                        uuid: a?.uuid || '',
+                        name: a?.name || '',
+                    })) : [],
+                },
+            };
+        } else if (type === 'proxy-protocol') {
+            return {
+                version: settings.version || 2,
             };
         } else if (type === 'fragment') {
             return {
@@ -1667,10 +1736,68 @@ class TcpMask extends XrayCommonClass {
         }
     }
 
+    addPadding() {
+        if (!this.settings) this.settings = {};
+        if (!Array.isArray(this.settings.paddings)) this.settings.paddings = [];
+        this.settings.paddings.push({ length: '', direction: 'c2s', delay: '' });
+    }
+
+    delPadding(index) {
+        if (Array.isArray(this.settings?.paddings)) {
+            this.settings.paddings.splice(index, 1);
+        }
+    }
+
+    addYggdrasilAllow() {
+        if (!this.settings) this.settings = {};
+        if (!this.settings.yggdrasil) this.settings.yggdrasil = { enabled: true, api: '', username: '', password: '', player: '', allow: [] };
+        if (!Array.isArray(this.settings.yggdrasil.allow)) this.settings.yggdrasil.allow = [];
+        this.settings.yggdrasil.allow.push({ uuid: '', name: '' });
+    }
+
+    delYggdrasilAllow(index) {
+        if (Array.isArray(this.settings?.yggdrasil?.allow)) {
+            this.settings.yggdrasil.allow.splice(index, 1);
+        }
+    }
+
     toJson() {
         let settings = this.settings;
         if (this.type === 'sudoku') {
             settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        } else if (this.type === 'proxy-protocol') {
+            settings = { version: Number(settings?.version) || 2 };
+        } else if (this.type === 'xmc' && settings) {
+            const out = {
+                hostname: settings.hostname || undefined,
+                password: (!settings.yggdrasil?.enabled && settings.password) ? settings.password : undefined,
+                profiles: Array.isArray(settings.profiles) && settings.profiles.length > 0 ? settings.profiles : undefined,
+                protocolVersion: Number(settings.protocolVersion) > 0 ? Number(settings.protocolVersion) : undefined,
+                noPadding: settings.noPadding ? true : undefined,
+                paddings: (!settings.noPadding && Array.isArray(settings.paddings) && settings.paddings.length > 0)
+                    ? settings.paddings.map(t => ({
+                        length: t.length || '',
+                        direction: t.direction || 'c2s',
+                        delay: t.delay || undefined,
+                    })) : undefined,
+                dataChannel: settings.dataChannel || undefined,
+                paddingChannel: settings.paddingChannel || undefined,
+            };
+            if (settings.yggdrasil?.enabled) {
+                const allow = Array.isArray(settings.yggdrasil.allow)
+                    ? settings.yggdrasil.allow.filter(a => a && a.uuid).map(a => ({
+                        uuid: a.uuid,
+                        name: a.name || undefined,
+                    })) : [];
+                out.yggdrasil = {
+                    api: settings.yggdrasil.api || '',
+                    username: settings.yggdrasil.username || undefined,
+                    password: settings.yggdrasil.password || undefined,
+                    player: settings.yggdrasil.player || undefined,
+                    allow: allow.length > 0 ? allow : undefined,
+                };
+            }
+            settings = Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
         }
         return {type: this.type, settings};
     }
@@ -1744,7 +1871,7 @@ class QuicParams extends XrayCommonClass {
         const powers = { b: -2, bps: -2, k: -1, kb: -1, kbps: -1, m: 0, mb: 0, mbps: 0, g: 1, gb: 1, gbps: 1, t: 2, tb: 2, tbps: 2 };
         const power = powers[match[2] || bareUnit];
         if (power === undefined) return 0;
-        return Number((parseFloat(match[1]) * Math.pow(1024, power)).toPrecision(6));
+        return Number((parseFloat(match[1]) * Math.pow(1000, power)).toPrecision(6));
     }
 
     static fromJson(json = {}) {
@@ -4086,6 +4213,7 @@ Inbound.TunSettings = class extends Inbound.Settings {
         protocol,
         name = '',
         desc = '',
+        guid = '',
         mtu = 1500,
         userLevel = 0,
         gateway = [],
@@ -4098,6 +4226,7 @@ Inbound.TunSettings = class extends Inbound.Settings {
         super(protocol);
         this.name = name;
         this.desc = desc;
+        this.guid = guid;
         this.mtu = mtu;
         this.userLevel = userLevel;
         this.gateway = Array.isArray(gateway) ? gateway : [];
@@ -4113,6 +4242,7 @@ Inbound.TunSettings = class extends Inbound.Settings {
             Protocols.TUN,
             json.name ?? '',
             json.desc ?? '',
+            json.guid ?? '',
             json.mtu ?? json.MTU ?? 1500,
             json.userLevel ?? 0,
             json.gateway || [],
@@ -4128,6 +4258,7 @@ Inbound.TunSettings = class extends Inbound.Settings {
         return {
             name: this.name || undefined,
             desc: this.desc || undefined,
+            guid: this.guid || undefined,
             mtu: this.mtu || 1500,
             userLevel: this.userLevel || 0,
             gateway: this.gateway.length > 0 ? this.gateway : undefined,

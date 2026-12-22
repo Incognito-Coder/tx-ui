@@ -762,12 +762,18 @@
                                     </a-row>
                                     <a-collapse style="margin-top: 14px;" v-if="enableMux">
                                         <a-collapse-panel header='{{ i18n "pages.settings.muxSett" }}'>
-                                            <setting-list-item :max="1024" :min="-1"
-                                                style="padding: 10px 20px" title='Concurrency' type="number"
+                                            <setting-list-item :max="1024" :min="0"
+                                                style="padding: 10px 20px" title='{{ i18n "pages.outbounds.maxInnerConns" }}' type="number"
                                                 v-model="muxConcurrency"></setting-list-item>
-                                            <setting-list-item :max="1024" :min="-1"
-                                                style="padding: 10px 20px" title='xudp Concurrency'
+                                            <setting-list-item :max="1024" :min="0"
+                                                style="padding: 10px 20px" title='{{ i18n "pages.outbounds.xudpMaxInnerConns" }}'
                                                 type="number" v-model="muxXudpConcurrency"></setting-list-item>
+                                            <setting-list-item :min="0"
+                                                style="padding: 10px 20px" title='{{ i18n "pages.outbounds.maxReuseTimes" }}'
+                                                type="number" v-model="muxMaxReuseTimes"></setting-list-item>
+                                            <setting-list-item :min="0"
+                                                style="padding: 10px 20px" title='{{ i18n "pages.outbounds.xudpMaxReuseTimes" }}'
+                                                type="number" v-model="muxXudpMaxReuseTimes"></setting-list-item>
                                             <a-list-item style="padding: 10px 20px">
                                                 <a-row>
                                                     <a-col :lg="24" :xl="12">
@@ -1323,10 +1329,11 @@
                 { type: "rand", packet: "10-20", delay: "10-16" }
             ],
             defaultMux: {
-                enabled: true,
-                concurrency: 128,
-                xudpConcurrency: 16,
-                xudpProxyUDP443: "reject"
+                maxInnerConns: 128,
+                xudpMaxInnerConns: 16,
+                xudpProxyUDP443: "reject",
+                maxReuseTimes: 0,
+                xudpMaxReuseTimes: 0
             },
             defaultRules: [
                 {
@@ -2228,21 +2235,57 @@
             },
             muxConcurrency: {
                 get: function () {
-                    return this.enableMux ? JSON.parse(this.allSetting.subJsonMux).concurrency : -1;
+                    if (!this.enableMux) return 0;
+                    const parsed = JSON.parse(this.allSetting.subJsonMux);
+                    const val = parsed.maxInnerConns ?? parsed.concurrency ?? 0;
+                    return Math.max(0, Number(val) || 0);
                 },
                 set: function (v) {
-                    newMux = JSON.parse(this.allSetting.subJsonMux);
-                    newMux.concurrency = v;
+                    const newMux = JSON.parse(this.allSetting.subJsonMux);
+                    delete newMux.concurrency;
+                    delete newMux.enabled;
+                    newMux.maxInnerConns = Math.max(0, Number(v) || 0);
                     this.allSetting.subJsonMux = JSON.stringify(newMux);
                 }
             },
             muxXudpConcurrency: {
                 get: function () {
-                    return this.enableMux ? JSON.parse(this.allSetting.subJsonMux).xudpConcurrency : -1;
+                    if (!this.enableMux) return 0;
+                    const parsed = JSON.parse(this.allSetting.subJsonMux);
+                    const val = parsed.xudpMaxInnerConns ?? parsed.xudpConcurrency ?? 0;
+                    return Math.max(0, Number(val) || 0);
                 },
                 set: function (v) {
-                    newMux = JSON.parse(this.allSetting.subJsonMux);
-                    newMux.xudpConcurrency = v;
+                    const newMux = JSON.parse(this.allSetting.subJsonMux);
+                    delete newMux.xudpConcurrency;
+                    delete newMux.enabled;
+                    newMux.xudpMaxInnerConns = Math.max(0, Number(v) || 0);
+                    this.allSetting.subJsonMux = JSON.stringify(newMux);
+                }
+            },
+            muxMaxReuseTimes: {
+                get: function () {
+                    if (!this.enableMux) return 0;
+                    const parsed = JSON.parse(this.allSetting.subJsonMux);
+                    return Math.max(0, Number(parsed.maxReuseTimes) || 0);
+                },
+                set: function (v) {
+                    const newMux = JSON.parse(this.allSetting.subJsonMux);
+                    delete newMux.enabled;
+                    newMux.maxReuseTimes = Math.max(0, Number(v) || 0);
+                    this.allSetting.subJsonMux = JSON.stringify(newMux);
+                }
+            },
+            muxXudpMaxReuseTimes: {
+                get: function () {
+                    if (!this.enableMux) return 0;
+                    const parsed = JSON.parse(this.allSetting.subJsonMux);
+                    return Math.max(0, Number(parsed.xudpMaxReuseTimes) || 0);
+                },
+                set: function (v) {
+                    const newMux = JSON.parse(this.allSetting.subJsonMux);
+                    delete newMux.enabled;
+                    newMux.xudpMaxReuseTimes = Math.max(0, Number(v) || 0);
                     this.allSetting.subJsonMux = JSON.stringify(newMux);
                 }
             },
