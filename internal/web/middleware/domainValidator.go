@@ -8,16 +8,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func DomainValidatorMiddleware(domain string) gin.HandlerFunc {
-	domain = strings.TrimSuffix(strings.TrimPrefix(domain, "["), "]")
-	return func(c *gin.Context) {
-		host := c.Request.Host
-		if parsedHost, _, err := net.SplitHostPort(host); err == nil {
-			host = parsedHost
-		}
-		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+func normalizeHost(host string) string {
+	host = strings.TrimSpace(host)
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+}
 
-		if !strings.EqualFold(host, domain) {
+func DomainValidatorMiddleware(domain string) gin.HandlerFunc {
+	normalizedDomain := normalizeHost(domain)
+	return func(c *gin.Context) {
+		host := normalizeHost(c.Request.Host)
+
+		if !strings.EqualFold(host, normalizedDomain) {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}

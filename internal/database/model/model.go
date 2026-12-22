@@ -280,7 +280,7 @@ func (i *Inbound) GenXrayInboundConfig() *xray.InboundConfig {
 	if listen == "" {
 		listen = "0.0.0.0"
 	}
-	listen = fmt.Sprintf("\"%v\"", listen)
+	listen = strconv.Quote(listen)
 	settings := i.Settings
 	if i.Protocol == WireGuard {
 		settings = wireguardClientsAsPeers(settings)

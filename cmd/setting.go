@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 
-	"x-ui/config"
 	"x-ui/internal/database"
 	"x-ui/internal/logger"
 	"x-ui/internal/util/crypto"
@@ -14,11 +13,10 @@ import (
 )
 
 var settingCmd = &cobra.Command{
-	Use:   "setting",
-	Short: "Manage panel settings",
-	Run: func(cmd *cobra.Command, args []string) {
-		// Do nothing
-	},
+	Use:          "setting",
+	Short:        "Manage panel settings",
+	SilenceUsage: true,
+	SilenceErrors: true,
 }
 
 var (
@@ -62,51 +60,87 @@ func init() {
 	settingCmd.Flags().StringVar(&tgbotchatid, "tgbotchatid", "", "Set chat ID for Telegram bot notifications")
 	settingCmd.Flags().BoolVar(&enabletgbot, "enabletgbot", false, "Enable notifications via Telegram bot")
 
-	settingCmd.Run = func(cmd *cobra.Command, args []string) {
+	settingCmd.RunE = func(cmd *cobra.Command, args []string) error {
 		defer func() { _ = database.CloseDB() }()
+		hadAction := false
 		if factoryReset {
-			FactoryReset()
+			hadAction = true
+			if err := FactoryReset(); err != nil {
+				return err
+			}
 		} else if reset {
-			ResetSetting()
-		} else {
-			UpdateSetting(port, username, password, webBasePath, listenIP)
+			hadAction = true
+			if err := ResetSetting(); err != nil {
+				return err
+			}
+		} else if cmd.Flags().Changed("port") ||
+			cmd.Flags().Changed("username") ||
+			cmd.Flags().Changed("password") ||
+			cmd.Flags().Changed("webBasePath") ||
+			cmd.Flags().Changed("listenIP") {
+			hadAction = true
+			if err := UpdateSetting(port, username, password, webBasePath, listenIP); err != nil {
+				return err
+			}
+		}
+		if cmd.Flags().Changed("webCert") || cmd.Flags().Changed("webCertKey") {
+			hadAction = true
+			if err := UpdateCert(webCertFile, webKeyFile); err != nil {
+				return err
+			}
 		}
 		if show {
-			ShowSetting(show)
+			hadAction = true
+			if err := ShowSetting(show); err != nil {
+				return err
+			}
 		}
 		if getListen {
-			GetListenIP(getListen)
+			hadAction = true
+			if err := GetListenIP(getListen); err != nil {
+				return err
+			}
 		}
 		if getCert {
-			GetCertificate(getCert)
+			hadAction = true
+			if err := GetCertificate(getCert); err != nil {
+				return err
+			}
 		}
 		if (tgbottoken != "") || (tgbotchatid != "") || (tgbotRuntime != "") {
-			UpdateTgbotSetting(tgbottoken, tgbotchatid, tgbotRuntime)
+			hadAction = true
+			if err := UpdateTgbotSetting(tgbottoken, tgbotchatid, tgbotRuntime); err != nil {
+				return err
+			}
 		}
 		if remove_secret {
-			RemoveSecret()
+			hadAction = true
+			if err := RemoveSecret(); err != nil {
+				return err
+			}
 		}
-		if enabletgbot {
-			UpdateTgbotEnableSts(enabletgbot)
+		if cmd.Flags().Changed("enabletgbot") {
+			hadAction = true
+			if err := UpdateTgbotEnableSts(enabletgbot); err != nil {
+				return err
+			}
 		}
+		if !hadAction {
+			return cmd.Help()
+		}
+		return nil
 	}
 }
 
-func FactoryReset() {
+func FactoryReset() error {
 	if err := ensureDBInitialized(); err != nil {
-		fmt.Println("Failed to initialize database:", err)
-		return
+		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 
 	settingService := service.SettingService{}
-	err := settingService.FactoryReset()
-	if err != nil {
-		fmt.Println("Failed to perform factory reset:", err)
-		return
+	if err := settingService.FactoryReset(); err != nil {
+		return fmt.Errorf("failed to perform factory reset: %w", err)
 	}
-
-	serverService := service.ServerService{}
-	_ = serverService.RestartXrayService()
 
 	fmt.Println("Panel has been successfully reset to factory settings.")
 	fmt.Println("Default login credentials:")
@@ -114,29 +148,26 @@ func FactoryReset() {
 	fmt.Println("  Password: admin")
 	fmt.Println("  Port: 2053")
 	fmt.Println("  WebBasePath: /")
+	return nil
 }
 
-func ResetSetting() {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("Failed to initialize database:", err)
-		return
+func ResetSetting() error {
+	if err := ensureDBInitialized(); err != nil {
+		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 
 	settingService := service.SettingService{}
-	err = settingService.ResetSettings()
-	if err != nil {
-		fmt.Println("Failed to reset settings:", err)
-	} else {
-		fmt.Println("Settings successfully reset.")
+	if err := settingService.ResetSettings(); err != nil {
+		return fmt.Errorf("failed to reset settings: %w", err)
 	}
+	fmt.Println("Settings successfully reset.")
+	return nil
 }
 
-func ShowSetting(show bool) {
+func ShowSetting(show bool) error {
 	if show {
 		if err := ensureDBInitialized(); err != nil {
-			fmt.Println("Failed to initialize database:", err)
-			return
+			return fmt.Errorf("failed to initialize database: %w", err)
 		}
 		settingService := service.SettingService{}
 		port, err := settingService.GetPort()
@@ -181,120 +212,100 @@ func ShowSetting(show bool) {
 		fmt.Println("port:", port)
 		fmt.Println("webBasePath:", webBasePath)
 	}
+	return nil
 }
 
-func UpdateTgbotEnableSts(status bool) {
+func UpdateTgbotEnableSts(status bool) error {
 	if err := ensureDBInitialized(); err != nil {
-		fmt.Println(err)
-		return
+		return err
 	}
 	settingService := service.SettingService{}
 	currentTgSts, err := settingService.GetTgbotEnabled()
 	if err != nil {
-		fmt.Println(err)
-		return
+		return err
 	}
 	logger.Infof("current enabletgbot status[%v],need update to status[%v]", currentTgSts, status)
 	if currentTgSts != status {
-		err := settingService.SetTgbotEnabled(status)
-		if err != nil {
-			fmt.Println(err)
-			return
-		} else {
-			logger.Infof("SetTgbotEnabled[%v] success", status)
+		if err := settingService.SetTgbotEnabled(status); err != nil {
+			return err
 		}
+		logger.Infof("SetTgbotEnabled[%v] success", status)
 	}
+	return nil
 }
 
-func UpdateTgbotSetting(tgBotToken string, tgBotChatid string, tgBotRuntime string) {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("Error initializing database:", err)
-		return
+func UpdateTgbotSetting(tgBotToken string, tgBotChatid string, tgBotRuntime string) error {
+	if err := ensureDBInitialized(); err != nil {
+		return fmt.Errorf("error initializing database: %w", err)
 	}
 
 	settingService := service.SettingService{}
 
 	if tgBotToken != "" {
-		err := settingService.SetTgBotToken(tgBotToken)
-		if err != nil {
-			fmt.Printf("Error setting Telegram bot token: %v\n", err)
-			return
+		if err := settingService.SetTgBotToken(tgBotToken); err != nil {
+			return fmt.Errorf("error setting Telegram bot token: %w", err)
 		}
 		logger.Info("Successfully updated Telegram bot token.")
 	}
 
 	if tgBotRuntime != "" {
-		err := settingService.SetTgbotRuntime(tgBotRuntime)
-		if err != nil {
-			fmt.Printf("Error setting Telegram bot runtime: %v\n", err)
-			return
+		if err := settingService.SetTgbotRuntime(tgBotRuntime); err != nil {
+			return fmt.Errorf("error setting Telegram bot runtime: %w", err)
 		}
 		logger.Infof("Successfully updated Telegram bot runtime to [%s].", tgBotRuntime)
 	}
 
 	if tgBotChatid != "" {
-		err := settingService.SetTgBotChatId(tgBotChatid)
-		if err != nil {
-			fmt.Printf("Error setting Telegram bot chat ID: %v\n", err)
-			return
+		if err := settingService.SetTgBotChatId(tgBotChatid); err != nil {
+			return fmt.Errorf("error setting Telegram bot chat ID: %w", err)
 		}
 		logger.Info("Successfully updated Telegram bot chat ID.")
 	}
+	return nil
 }
 
-func UpdateSetting(port int, username string, password string, webBasePath string, listenIP string) {
-	err := database.InitDB(config.GetDBPath())
-	if err != nil {
-		fmt.Println("Database initialization failed:", err)
-		return
+func UpdateSetting(port int, username string, password string, webBasePath string, listenIP string) error {
+	if err := ensureDBInitialized(); err != nil {
+		return fmt.Errorf("database initialization failed: %w", err)
 	}
 
 	settingService := service.SettingService{}
 	userService := service.UserService{}
 
 	if port > 0 {
-		err := settingService.SetPort(port)
-		if err != nil {
-			fmt.Println("Failed to set port:", err)
-		} else {
-			fmt.Printf("Port set successfully: %v\n", port)
+		if err := settingService.SetPort(port); err != nil {
+			return fmt.Errorf("failed to set port: %w", err)
 		}
+		fmt.Printf("Port set successfully: %v\n", port)
 	}
 
 	if username != "" || password != "" {
-		err := userService.UpdateFirstUser(username, password)
-		if err != nil {
-			fmt.Println("Failed to update username and password:", err)
-		} else {
-			fmt.Println("Username and password updated successfully")
+		if err := userService.UpdateFirstUser(username, password); err != nil {
+			return fmt.Errorf("failed to update username and password: %w", err)
 		}
+		fmt.Println("Username and password updated successfully")
 	}
 
 	if webBasePath != "" {
-		err := settingService.SetBasePath(webBasePath)
-		if err != nil {
-			fmt.Println("Failed to set base URI path:", err)
-		} else {
-			fmt.Println("Base URI path set successfully")
+		if err := settingService.SetBasePath(webBasePath); err != nil {
+			return fmt.Errorf("failed to set base URI path: %w", err)
 		}
+		fmt.Println("Base URI path set successfully")
 	}
 
 	if listenIP != "" {
-		err := settingService.SetListen(listenIP)
-		if err != nil {
-			fmt.Println("Failed to set listen IP:", err)
-		} else {
-			fmt.Printf("listen %v set successfully\n", listenIP)
+		if err := settingService.SetListen(listenIP); err != nil {
+			return fmt.Errorf("failed to set listen IP: %w", err)
 		}
+		fmt.Printf("listen %v set successfully\n", listenIP)
 	}
+	return nil
 }
 
-func GetCertificate(getCert bool) {
+func GetCertificate(getCert bool) error {
 	if getCert {
 		if err := ensureDBInitialized(); err != nil {
-			fmt.Println("Failed to initialize database:", err)
-			return
+			return fmt.Errorf("failed to initialize database: %w", err)
 		}
 		settingService := service.SettingService{}
 		certFile, err := settingService.GetCertFile()
@@ -309,56 +320,53 @@ func GetCertificate(getCert bool) {
 		fmt.Println("cert:", certFile)
 		fmt.Println("key:", keyFile)
 	}
+	return nil
 }
 
-func GetListenIP(getListen bool) {
+func GetListenIP(getListen bool) error {
 	if getListen {
 		if err := ensureDBInitialized(); err != nil {
 			log.Printf("Failed to initialize database: %v", err)
-			return
+			return err
 		}
 
 		settingService := service.SettingService{}
 		ListenIP, err := settingService.GetListen()
 		if err != nil {
 			log.Printf("Failed to retrieve listen IP: %v", err)
-			return
+			return err
 		}
 
 		fmt.Println("listenIP:", ListenIP)
 	}
+	return nil
 }
 
-func RemoveSecret() {
+func RemoveSecret() error {
 	if err := ensureDBInitialized(); err != nil {
-		fmt.Println("Failed to initialize database:", err)
-		return
+		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 	userService := service.UserService{}
 
 	secretExists, err := userService.CheckSecretExistence()
 	if err != nil {
-		fmt.Println("Error checking secret existence:", err)
-		return
+		return fmt.Errorf("error checking secret existence: %w", err)
 	}
 
 	if !secretExists {
 		fmt.Println("No secret exists to remove.")
-		return
+		return nil
 	}
 
-	err = userService.RemoveUserSecret()
-	if err != nil {
-		fmt.Println("Error removing secret:", err)
-		return
+	if err := userService.RemoveUserSecret(); err != nil {
+		return fmt.Errorf("error removing secret: %w", err)
 	}
 
 	settingService := service.SettingService{}
-	err = settingService.SetSecretStatus(false)
-	if err != nil {
-		fmt.Println("Error updating secret status:", err)
-		return
+	if err := settingService.SetSecretStatus(false); err != nil {
+		return fmt.Errorf("error updating secret status: %w", err)
 	}
 
 	fmt.Println("Secret removed successfully.")
+	return nil
 }

@@ -30,12 +30,17 @@ func SetLoginUser(c *gin.Context, user *model.User) {
 	c.Set(ginUserContext, user)
 }
 
+func Save(c *gin.Context) error {
+	return sessions.Default(c).Save()
+}
+
 func SetMaxAge(c *gin.Context, maxAge int) {
 	s := sessions.Default(c)
 	s.Options(sessions.Options{
 		Path:     defaultPath,
 		MaxAge:   maxAge,
 		HttpOnly: true,
+		Secure:   c.GetBool("tls_enabled"),
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -82,20 +87,22 @@ func IsLogin(c *gin.Context) bool {
 
 func ClearSession(c *gin.Context) {
 	c.Set(ginUserContext, nil)
+	tlsEnabled := c.GetBool("tls_enabled")
 	s := sessions.Default(c)
 	s.Clear()
 	s.Options(sessions.Options{
 		Path:     defaultPath,
 		MaxAge:   -1,
 		HttpOnly: true,
+		Secure:   tlsEnabled,
 		SameSite: http.SameSiteLaxMode,
 	})
 	_ = s.Save()
 
 	// Clear session cookie across default root and current base_path
-	c.SetCookie("tx-ui", "", -1, defaultPath, "", false, true)
+	c.SetCookie("tx-ui", "", -1, defaultPath, "", tlsEnabled, true)
 	basePath := c.GetString("base_path")
 	if basePath != "" && basePath != defaultPath {
-		c.SetCookie("tx-ui", "", -1, basePath, "", false, true)
+		c.SetCookie("tx-ui", "", -1, basePath, "", tlsEnabled, true)
 	}
 }

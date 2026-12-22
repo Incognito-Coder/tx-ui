@@ -95,11 +95,15 @@ func KeyToHex(key string) (string, error) {
 }
 
 // decodeWireguardKey accepts a 64-char hex key or a base64 key (standard or
-// URL-safe alphabet, with or without padding) and returns the raw 32 bytes.
+// URL-safe alphabet, padded or unpadded) and returns the raw 32 bytes.
 func decodeWireguardKey(key string) ([32]byte, error) {
 	var out [32]byte
+	key = strings.TrimSpace(key)
 	if key == "" {
 		return out, errors.New("wireguard: empty key")
+	}
+	if strings.ContainsAny(key, "\r\n\t ") {
+		return out, errors.New("wireguard: key contains unexpected whitespace")
 	}
 
 	if len(key) == 64 {
@@ -112,13 +116,24 @@ func decodeWireguardKey(key string) ([32]byte, error) {
 		}
 	}
 
-	trimmed := strings.TrimRight(key, "=")
 	var raw []byte
 	var err error
-	if strings.ContainsAny(trimmed, "+/") {
-		raw, err = base64.RawStdEncoding.DecodeString(trimmed)
-	} else {
-		raw, err = base64.RawURLEncoding.DecodeString(trimmed)
+	useURL := strings.ContainsAny(key, "-_")
+	switch len(key) {
+	case 44:
+		if useURL {
+			raw, err = base64.URLEncoding.Strict().DecodeString(key)
+		} else {
+			raw, err = base64.StdEncoding.Strict().DecodeString(key)
+		}
+	case 43:
+		if useURL {
+			raw, err = base64.RawURLEncoding.Strict().DecodeString(key)
+		} else {
+			raw, err = base64.RawStdEncoding.Strict().DecodeString(key)
+		}
+	default:
+		return out, errors.New("wireguard: invalid base64 key length")
 	}
 	if err != nil {
 		return out, err

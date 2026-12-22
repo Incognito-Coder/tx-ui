@@ -76,7 +76,7 @@ func GetDBFolderPath() string {
 }
 
 func GetDBPath() string {
-	return fmt.Sprintf("%s/%s.db", GetDBFolderPath(), GetName())
+	return filepath.Join(GetDBFolderPath(), GetName()+".db")
 }
 
 type DBType string
@@ -92,6 +92,12 @@ func GetDBType() DBType {
 		return DBTypePostgres
 	}
 	return DBTypeSQLite
+}
+
+func quotePGParam(v string) string {
+	escaped := strings.ReplaceAll(v, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `'`, `\'`)
+	return "'" + escaped + "'"
 }
 
 func GetPostgresDSN() string {
@@ -131,10 +137,10 @@ func GetPostgresDSN() string {
 
 	if password != "" {
 		return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=%s TimeZone=%s",
-			host, port, user, password, dbname, sslmode, timezone)
+			quotePGParam(host), quotePGParam(port), quotePGParam(user), quotePGParam(password), quotePGParam(dbname), quotePGParam(sslmode), quotePGParam(timezone))
 	}
 	return fmt.Sprintf("host=%s port=%s user=%s dbname=%s sslmode=%s TimeZone=%s",
-		host, port, user, dbname, sslmode, timezone)
+		quotePGParam(host), quotePGParam(port), quotePGParam(user), quotePGParam(dbname), quotePGParam(sslmode), quotePGParam(timezone))
 }
 
 func GetLogFolder() string {

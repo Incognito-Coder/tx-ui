@@ -73,20 +73,7 @@ func (a *SUBController) initRouter(g *gin.RouterGroup) {
 func (a *SUBController) subs(c *gin.Context) {
 	subId := c.Param("subid")
 	RecordClientDevice(c, subId)
-	var host string
-	if h, err := getHostFromXFH(c.GetHeader("X-Forwarded-Host")); err == nil {
-		host = h
-	}
-	if host == "" {
-		host = c.GetHeader("X-Real-IP")
-	}
-	if host == "" {
-		var err error
-		host, _, err = net.SplitHostPort(c.Request.Host)
-		if err != nil {
-			host = c.Request.Host
-		}
-	}
+	host := resolveSubHost(c)
 	subs, header, emails, err := a.subService.GetSubs(subId, host)
 	if err != nil || len(subs) == 0 {
 		c.String(400, "Error!")
@@ -163,20 +150,7 @@ func (a *SUBController) subs(c *gin.Context) {
 func (a *SUBController) subJsons(c *gin.Context) {
 	subId := c.Param("subid")
 	RecordClientDevice(c, subId)
-	var host string
-	if h, err := getHostFromXFH(c.GetHeader("X-Forwarded-Host")); err == nil {
-		host = h
-	}
-	if host == "" {
-		host = c.GetHeader("X-Real-IP")
-	}
-	if host == "" {
-		var err error
-		host, _, err = net.SplitHostPort(c.Request.Host)
-		if err != nil {
-			host = c.Request.Host
-		}
-	}
+	host := resolveSubHost(c)
 	jsonSub, header, err := a.subJsonService.GetJson(subId, host)
 	if err != nil || len(jsonSub) == 0 {
 		c.String(400, "Error!")
@@ -209,20 +183,7 @@ func (a *SUBController) subJsons(c *gin.Context) {
 func (a *SUBController) subsJson(c *gin.Context) {
 	subId := c.Param("subid")
 	RecordClientDevice(c, subId)
-	var host string
-	if h, err := getHostFromXFH(c.GetHeader("X-Forwarded-Host")); err == nil {
-		host = h
-	}
-	if host == "" {
-		host = c.GetHeader("X-Real-IP")
-	}
-	if host == "" {
-		var err error
-		host, _, err = net.SplitHostPort(c.Request.Host)
-		if err != nil {
-			host = c.Request.Host
-		}
-	}
+	host := resolveSubHost(c)
 	subs, header, emails, err := a.subService.GetSubs(subId, host)
 	if err != nil || len(subs) == 0 {
 		c.JSON(400, gin.H{"error": "Error!"})
@@ -271,15 +232,28 @@ func (a *SUBController) subsJson(c *gin.Context) {
 	})
 }
 
-func getHostFromXFH(s string) (string, error) {
-	if strings.Contains(s, ":") {
-		realHost, _, err := net.SplitHostPort(s)
-		if err != nil {
-			return "", err
-		}
-		return realHost, nil
+func resolveSubHost(c *gin.Context) string {
+	if h, err := getHostFromXFH(c.GetHeader("X-Forwarded-Host")); err == nil && h != "" {
+		return h
 	}
-	return s, nil
+	if realIP := strings.TrimSpace(c.GetHeader("X-Real-IP")); net.ParseIP(realIP) != nil {
+		return realIP
+	}
+	if parsedHost, _, err := net.SplitHostPort(c.Request.Host); err == nil {
+		return strings.TrimSuffix(strings.TrimPrefix(parsedHost, "["), "]")
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(c.Request.Host, "["), "]")
+}
+
+func getHostFromXFH(s string) (string, error) {
+	s = strings.TrimSpace(strings.Split(s, ",")[0])
+	if s == "" {
+		return "", nil
+	}
+	if realHost, _, err := net.SplitHostPort(s); err == nil {
+		return strings.TrimSuffix(strings.TrimPrefix(realHost, "["), "]"), nil
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(s, "["), "]"), nil
 }
 
 func parseHeaderString(header string) map[string]string {
@@ -296,16 +270,22 @@ func parseHeaderString(header string) map[string]string {
 
 func formatBytes(sizeStr string, precision int) string {
 	// Convert the string input to a float64
-	size, _ := strconv.ParseFloat(sizeStr, 64)
+	size, err := strconv.ParseFloat(sizeStr, 64)
 
-	if size == 0 {
+	if err != nil || size <= 0 || math.IsNaN(size) || math.IsInf(size, 0) {
 		return "0 B"
 	}
 
 	// Calculate base and suffix
 	base := math.Log(size) / math.Log(1024)
-	suffixes := []string{"B", "K", "M", "G", "T"}
+	suffixes := []string{"B", "K", "M", "G", "T", "P", "E"}
+	exp := int(math.Floor(base))
+	if exp < 0 {
+		exp = 0
+	} else if exp >= len(suffixes) {
+		exp = len(suffixes) - 1
+	}
 
-	value := math.Pow(1024, base-math.Floor(base))
-	return fmt.Sprintf("%.*f %s", precision, value, suffixes[int(math.Floor(base))])
+	value := size / math.Pow(1024, float64(exp))
+	return fmt.Sprintf("%.*f %s", precision, value, suffixes[exp])
 }

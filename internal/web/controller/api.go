@@ -61,5 +61,9 @@ func (a *APIController) initRouter(g *gin.RouterGroup) {
 }
 
 func (a *APIController) BackuptoTgbot(c *gin.Context) {
+	if requireBackupUser(c) == nil {
+		return
+	}
 	a.Tgbot.SendBackupToAdmins()
+	jsonMsg(c, "", nil)
 }

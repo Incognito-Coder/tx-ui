@@ -186,6 +186,7 @@ func (m *Manager) ensureLocked(d Desired) error {
 	}
 
 	if exists {
+		applyV6Aliases(diffV6Aliases(oldInst, amneziawg.Instance{}))
 		cur.close()
 		delete(m.ifaces, inst.Id)
 	}
@@ -229,6 +230,7 @@ func (m *Manager) ensureLocked(d Desired) error {
 	if err := dev.Configure(inst, opts); err != nil {
 		udpRelay.Close()
 		portForwards.Close()
+		dev.Close()
 		return err
 	}
 	// dev.Configure already rendered and applied this exact config
@@ -240,7 +242,7 @@ func (m *Manager) ensureLocked(d Desired) error {
 	conf, _ := buildUAPIConfig(inst, opts)
 	next.uapiConfig = conf
 	m.ifaces[inst.Id] = next
-	applyV6Aliases(diffV6Aliases(oldInst, inst))
+	applyV6Aliases(diffV6Aliases(amneziawg.Instance{}, inst))
 	portForwards.Reconcile(inst)
 	logger.Infof("amneziawgnet: started embedded interface %s for inbound %d", inst.InterfaceName, inst.Id)
 	return nil

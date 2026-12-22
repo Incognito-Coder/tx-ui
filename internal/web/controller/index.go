@@ -64,16 +64,26 @@ func (a *IndexController) login(c *gin.Context) {
 		return
 	}
 
-	user := a.userService.CheckUser(form.Username, form.Password, form.LoginSecret)
 	timeStr := time.Now().Format("2006-01-02 15:04:05")
 	safeUser := template.HTMLEscapeString(form.Username)
+	remoteIP := getRemoteIp(c)
+
+	if !panelLoginLimiter.allow(remoteIP) {
+		logger.Warningf("rate limited login attempt for username: \"%s\", IP: \"%s\"", safeUser, remoteIP)
+		pureJsonMsg(c, http.StatusTooManyRequests, false, "Too many failed login attempts. Please try again later.")
+		return
+	}
+
+	user := a.userService.CheckUser(form.Username, form.Password, form.LoginSecret)
 
 	if user == nil {
-		logger.Warningf("wrong username: \"%s\", IP: \"%s\"", safeUser, getRemoteIp(c))
-		a.tgbot.UserLoginNotify(safeUser, getRemoteIp(c), timeStr, 0)
+		panelLoginLimiter.recordFailure(remoteIP)
+		logger.Warningf("wrong username: \"%s\", IP: \"%s\"", safeUser, remoteIP)
+		a.tgbot.UserLoginNotify(safeUser, remoteIP, timeStr, 0)
 		pureJsonMsg(c, http.StatusOK, false, I18nWeb(c, "pages.login.toasts.wrongUsernameOrPassword"))
 		return
 	}
+	panelLoginLimiter.recordSuccess(remoteIP)
 
 	logger.Infof("%s logged in successfully, Ip Address: %s\n", safeUser, getRemoteIp(c))
 	a.tgbot.UserLoginNotify(safeUser, getRemoteIp(c), timeStr, 1)
@@ -87,6 +97,7 @@ func (a *IndexController) login(c *gin.Context) {
 	session.SetLoginUser(c, user)
 	if err := sessions.Default(c).Save(); err != nil {
 		logger.Warning("Unable to save session: ", err)
+		pureJsonMsg(c, http.StatusInternalServerError, false, "Failed to save session")
 		return
 	}
 
@@ -108,7 +119,9 @@ func (a *IndexController) logout(c *gin.Context) {
 
 func (a *IndexController) getSecretStatus(c *gin.Context) {
 	status, err := a.settingService.GetSecretStatus()
-	if err == nil {
-		jsonObj(c, status, nil)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "obtain"), err)
+		return
 	}
+	jsonObj(c, status, nil)
 }

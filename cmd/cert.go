@@ -18,13 +18,14 @@ var (
 )
 
 var certCmd = &cobra.Command{
-	Use:   "cert",
-	Short: "Manage SSL certificates",
-	Run: func(cmd *cobra.Command, args []string) {
+	Use:           "cert",
+	Short:         "Manage SSL certificates",
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	RunE: func(cmd *cobra.Command, args []string) error {
 		defer func() { _ = database.CloseDB() }()
 		if certReset {
-			UpdateCert("", "")
-			return
+			return UpdateCert("", "")
 		}
 		pub := certPublicFile
 		if pub == "" {
@@ -34,7 +35,7 @@ var certCmd = &cobra.Command{
 		if priv == "" {
 			priv = certLegacyPriv
 		}
-		UpdateCert(pub, priv)
+		return UpdateCert(pub, priv)
 	},
 }
 
@@ -48,28 +49,23 @@ func init() {
 	certCmd.Flags().BoolVar(&certReset, "reset", false, "Remove certificate")
 }
 
-func UpdateCert(publicKey string, privateKey string) {
+func UpdateCert(publicKey string, privateKey string) error {
 	if err := ensureDBInitialized(); err != nil {
-		fmt.Println(err)
-		return
+		return err
 	}
 
 	if (privateKey != "" && publicKey != "") || (privateKey == "" && publicKey == "") {
 		settingService := service.SettingService{}
-		err := settingService.SetCertFile(publicKey)
-		if err != nil {
-			fmt.Println("set certificate public key failed:", err)
-		} else {
-			fmt.Println("set certificate public key success")
+		if err := settingService.SetCertFile(publicKey); err != nil {
+			return fmt.Errorf("set certificate public key failed: %w", err)
 		}
+		fmt.Println("set certificate public key success")
 
-		err = settingService.SetKeyFile(privateKey)
-		if err != nil {
-			fmt.Println("set certificate private key failed:", err)
-		} else {
-			fmt.Println("set certificate private key success")
+		if err := settingService.SetKeyFile(privateKey); err != nil {
+			return fmt.Errorf("set certificate private key failed: %w", err)
 		}
-	} else {
-		fmt.Println("both public and private key should be entered.")
+		fmt.Println("set certificate private key success")
+		return nil
 	}
+	return fmt.Errorf("both public and private key should be entered")
 }

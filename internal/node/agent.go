@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -155,6 +156,9 @@ func (a *Agent) ensureCertificate() (tls.Certificate, error) {
 	certFile := strings.TrimSpace(a.cfg.CertFile)
 	keyFile := strings.TrimSpace(a.cfg.KeyFile)
 
+	if (certFile != "") != (keyFile != "") {
+		return tls.Certificate{}, errors.New("both node TLS certificate (-cert) and private key (-key) must be provided together")
+	}
 	if certFile != "" && keyFile != "" {
 		return tls.LoadX509KeyPair(certFile, keyFile)
 	}
@@ -483,12 +487,16 @@ func sanitizeNodeXrayConfig(cfg *xray.Config, dataDir string) {
 		if cfg.InboundConfigs[i].Tag != "api" {
 			continue
 		}
-		port := cfg.InboundConfigs[i].PrimaryPort()
+		origPort := cfg.InboundConfigs[i].PrimaryPort()
+		port := origPort
 		if port <= 0 {
 			port = 62789
 		}
 		if ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)); err == nil {
 			ln.Close()
+			if origPort <= 0 {
+				cfg.InboundConfigs[i].Port, _ = json.Marshal(port)
+			}
 		} else if ln2, err2 := net.Listen("tcp", "127.0.0.1:0"); err2 == nil {
 			freePort := ln2.Addr().(*net.TCPAddr).Port
 			ln2.Close()
@@ -547,7 +555,6 @@ func (a *Agent) applyConfig(rawConfig json.RawMessage, hash string, force bool) 
 	if err := json.Unmarshal(rawConfig, cfg); err != nil {
 		return StartResponse{}, fmt.Errorf("invalid xray config json: %w", err)
 	}
-	sanitizeNodeXrayConfig(cfg, a.cfg.DataDir)
 
 	a.mu.RLock()
 	oldProc := a.proc
@@ -561,6 +568,8 @@ func (a *Agent) applyConfig(rawConfig json.RawMessage, hash string, force bool) 
 	} else {
 		a.closeAPIClientLocked()
 	}
+
+	sanitizeNodeXrayConfig(cfg, a.cfg.DataDir)
 
 	if err := os.MkdirAll(a.cfg.DataDir, 0o750); err != nil {
 		return StartResponse{}, fmt.Errorf("prepare node data dir: %w", err)
@@ -630,6 +639,12 @@ func (a *Agent) handleStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true})
 }
 
+var trafficBatchSeq atomic.Uint64
+
+func nextTrafficBatchID() string {
+	return fmt.Sprintf("%d-%d", time.Now().UnixNano(), trafficBatchSeq.Add(1))
+}
+
 func mergeTrafficBatches(existing *pendingTrafficBatch, traffics []*xray.Traffic, clientTraffics []*xray.ClientTraffic, onlines []string) *pendingTrafficBatch {
 	if existing == nil {
 		if len(traffics) == 0 && len(clientTraffics) == 0 {
@@ -638,7 +653,7 @@ func mergeTrafficBatches(existing *pendingTrafficBatch, traffics []*xray.Traffic
 			}
 		}
 		return &pendingTrafficBatch{
-			BatchID:        fmt.Sprintf("%d", time.Now().UnixNano()),
+			BatchID:        nextTrafficBatchID(),
 			Traffics:       traffics,
 			ClientTraffics: clientTraffics,
 			OnlineClients:  onlines,
@@ -679,8 +694,8 @@ func mergeTrafficBatches(existing *pendingTrafficBatch, traffics []*xray.Traffic
 	}
 
 	existing.OnlineClients = onlines
-	if existing.BatchID == "" && (len(existing.Traffics) > 0 || len(existing.ClientTraffics) > 0) {
-		existing.BatchID = fmt.Sprintf("%d", time.Now().UnixNano())
+	if len(traffics) > 0 || len(clientTraffics) > 0 || (existing.BatchID == "" && (len(existing.Traffics) > 0 || len(existing.ClientTraffics) > 0)) {
+		existing.BatchID = nextTrafficBatchID()
 	}
 	return existing
 }

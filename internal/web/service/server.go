@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"html/template"
 	"io"
 	"io/fs"
 	"math/big"
 	"mime/multipart"
 	stdnet "net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,6 +54,8 @@ var (
 	isOutdated    bool
 	latestVersion string
 	checkErr      error
+
+	dbOpsMu sync.Mutex
 
 	statusNetworkCache = struct {
 		sync.Mutex
@@ -348,12 +352,15 @@ func (s *ServerService) GetStatus(lastStatus *Status) *Status {
 		status.NetTraffic.Recv = ioStat.BytesRecv
 
 		if lastStatus != nil {
-			duration := now.Sub(lastStatus.T)
-			seconds := float64(duration) / float64(time.Second)
-			up := uint64(float64(status.NetTraffic.Sent-lastStatus.NetTraffic.Sent) / seconds)
-			down := uint64(float64(status.NetTraffic.Recv-lastStatus.NetTraffic.Recv) / seconds)
-			status.NetIO.Up = up
-			status.NetIO.Down = down
+			seconds := now.Sub(lastStatus.T).Seconds()
+			if seconds > 0 {
+				if status.NetTraffic.Sent >= lastStatus.NetTraffic.Sent {
+					status.NetIO.Up = uint64(float64(status.NetTraffic.Sent-lastStatus.NetTraffic.Sent) / seconds)
+				}
+				if status.NetTraffic.Recv >= lastStatus.NetTraffic.Recv {
+					status.NetIO.Down = uint64(float64(status.NetTraffic.Recv-lastStatus.NetTraffic.Recv) / seconds)
+				}
+			}
 		}
 	} else {
 		logger.Warning("can not find io counters")
@@ -651,7 +658,8 @@ func (s *ServerService) downloadXRay(version string) (string, error) {
 
 	fileName := fmt.Sprintf("Xray-%s-%s.zip", osName, arch)
 	url := fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/download/%s/%s", version, fileName)
-	resp, err := http.Get(url)
+	httpClient := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := httpClient.Get(url)
 	if err != nil {
 		return "", err
 	}
@@ -1281,29 +1289,40 @@ func (s *ServerService) UpdatePanel(version string) error {
 	return nil
 }
 
-func (s *ServerService) ApplyTunnel(ip string, port string, username string, password string) {
-	exec.Command("wget", "--no-check-certificate", "https://raw.githubusercontent.com/Incognito-Coder/6to4/master/sender.py").Run()
-	exec.Command("python3", "sender.py", ip).Output()
+func (s *ServerService) ApplyTunnel(ip string, port string, username string, password string) error {
+	if out, err := exec.Command("wget", "--no-check-certificate", "https://raw.githubusercontent.com/Incognito-Coder/6to4/master/sender.py").CombinedOutput(); err != nil {
+		logger.Warningf("Failed to download tunnel sender script: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	if out, err := exec.Command("python3", "sender.py", ip).CombinedOutput(); err != nil {
+		logger.Warningf("Tunnel sender script returned error: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
 	config := &ssh.ClientConfig{
 		User: username,
 		Auth: []ssh.AuthMethod{
 			ssh.Password(password),
 		},
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		Timeout:         15 * time.Second,
 	}
 
-	client, err := ssh.Dial("tcp", ip+":"+port, config)
+	client, err := ssh.Dial("tcp", stdnet.JoinHostPort(ip, port), config)
 	if err != nil {
 		logger.Errorf("Failed to dial: %s", err)
+		return err
 	}
 	defer client.Close()
 
 	session, err := client.NewSession()
 	if err != nil {
 		logger.Errorf("Failed to create session: %s", err)
+		return err
 	}
 	defer session.Close()
-	session.CombinedOutput("wget https://raw.githubusercontent.com/Incognito-Coder/6to4/master/receiver.py && python3 receiver.py " + getPublicIP("8.8.8.8:80"))
+	if out, err := session.CombinedOutput("wget https://raw.githubusercontent.com/Incognito-Coder/6to4/master/receiver.py && python3 receiver.py " + getPublicIP("8.8.8.8:80")); err != nil {
+		logger.Errorf("Failed to execute remote tunnel script: %v (%s)", err, strings.TrimSpace(string(out)))
+		return err
+	}
+	return nil
 }
 
 func (s *ServerService) GetLogs(count string, level string, syslog string) []string {
@@ -1477,8 +1496,16 @@ func (s *ServerService) GetConfigJson() (interface{}, error) {
 }
 
 func (s *ServerService) GetDb() ([]byte, error) {
+	dbOpsMu.Lock()
+	defer dbOpsMu.Unlock()
+
 	if database.IsPostgres() {
-		tempExport := fmt.Sprintf("%s.export.temp", config.GetDBPath())
+		f, err := os.CreateTemp(filepath.Dir(config.GetDBPath()), "x-ui-export-*.db")
+		if err != nil {
+			return nil, err
+		}
+		tempExport := f.Name()
+		_ = f.Close()
 		defer func() {
 			_ = os.Remove(tempExport)
 			_ = os.Remove(tempExport + "-wal")
@@ -1512,6 +1539,9 @@ func (s *ServerService) GetDb() ([]byte, error) {
 }
 
 func (s *ServerService) ImportDB(file multipart.File) (retErr error) {
+	dbOpsMu.Lock()
+	defer dbOpsMu.Unlock()
+
 	// 1. Seek to beginning of multipart file
 	if seeker, ok := file.(io.Seeker); ok {
 		_, _ = seeker.Seek(0, io.SeekStart)
@@ -1534,16 +1564,12 @@ func (s *ServerService) ImportDB(file multipart.File) (retErr error) {
 		}
 	}
 
-	// 3. Save uploaded file to a temporary file
-	tempPath := fmt.Sprintf("%s.temp", config.GetDBPath())
-	_ = os.Remove(tempPath)
-	_ = os.Remove(tempPath + "-wal")
-	_ = os.Remove(tempPath + "-shm")
-
-	tempFile, err := os.Create(tempPath)
+	// 3. Save uploaded file to a unique temporary file on the same filesystem
+	tempFile, err := os.CreateTemp(filepath.Dir(config.GetDBPath()), "x-ui-import-*.db")
 	if err != nil {
 		return common.NewErrorf("Error creating temporary db file: %v", err)
 	}
+	tempPath := tempFile.Name()
 
 	_, err = io.Copy(tempFile, file)
 	if err != nil {
@@ -2327,8 +2353,16 @@ func (s *ServerService) ApplySubTemplateFromGithub(targetURL string) error {
 		}
 	}
 
-	if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
-		return common.NewError("Invalid URL protocol. Must start with http:// or https://")
+	if !strings.HasPrefix(targetURL, "https://") {
+		return common.NewError("Invalid URL protocol. Must start with https://")
+	}
+	parsedURL, err := url.Parse(targetURL)
+	if err != nil {
+		return common.NewErrorf("Invalid URL: %v", err)
+	}
+	host := strings.ToLower(parsedURL.Hostname())
+	if host != "github.com" && host != "raw.githubusercontent.com" {
+		return common.NewError("Only GitHub template URLs are allowed")
 	}
 
 	req, err := http.NewRequest("GET", targetURL, nil)
@@ -2337,12 +2371,28 @@ func (s *ServerService) ApplySubTemplateFromGithub(targetURL string) error {
 	}
 	req.Header.Set("User-Agent", "tx-ui-sub-template-installer/1.0")
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			h := strings.ToLower(r.URL.Hostname())
+			if r.URL.Scheme != "https" || (h != "github.com" && h != "raw.githubusercontent.com") {
+				return fmt.Errorf("redirect to disallowed host %q", h)
+			}
+			return nil
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return common.NewErrorf("Failed to fetch template from GitHub: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+	}()
 
 	if resp.StatusCode == http.StatusNotFound && strings.HasSuffix(targetURL, "/sub.html") {
 		// Fallback to index.html if sub.html returns 404
@@ -2350,9 +2400,13 @@ func (s *ServerService) ApplySubTemplateFromGithub(targetURL string) error {
 		reqAlt, _ := http.NewRequest("GET", altURL, nil)
 		reqAlt.Header.Set("User-Agent", "tx-ui-sub-template-installer/1.0")
 		respAlt, errAlt := client.Do(reqAlt)
-		if errAlt == nil && respAlt.StatusCode == http.StatusOK {
-			resp.Body.Close()
-			resp = respAlt
+		if errAlt == nil {
+			if respAlt.StatusCode == http.StatusOK {
+				_ = resp.Body.Close()
+				resp = respAlt
+			} else {
+				_ = respAlt.Body.Close()
+			}
 		}
 	}
 
@@ -2360,7 +2414,7 @@ func (s *ServerService) ApplySubTemplateFromGithub(targetURL string) error {
 		return common.NewErrorf("GitHub returned HTTP status %d for URL (%s)", resp.StatusCode, targetURL)
 	}
 
-	bodyBytes, err := io.ReadAll(resp.Body)
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
 		return common.NewErrorf("Failed to read template content: %v", err)
 	}
@@ -2368,6 +2422,28 @@ func (s *ServerService) ApplySubTemplateFromGithub(targetURL string) error {
 	content := string(bodyBytes)
 	if len(strings.TrimSpace(content)) < 20 {
 		return common.NewError("Downloaded template content is too short or invalid")
+	}
+	tmpl, parseErr := template.New("sub.html").Parse(content)
+	if parseErr != nil {
+		return common.NewErrorf("Downloaded template has invalid HTML template syntax: %v", parseErr)
+	}
+	var testBuf bytes.Buffer
+	mockData := map[string]interface{}{
+		"result":       []string{"vless://demo@127.0.0.1:443#Demo"},
+		"total":        "100.00 GB",
+		"expire":       "2026-12-31 23:59:59",
+		"upload":       "10.00 GB",
+		"download":     "20.00 GB",
+		"totalByte":    int64(100 * 1024 * 1024 * 1024),
+		"uploadByte":   int64(10 * 1024 * 1024 * 1024),
+		"downloadByte": int64(20 * 1024 * 1024 * 1024),
+		"sId":          "demo",
+		"emails":       []string{"demo@example.com"},
+		"subUrl":       "https://example.com/sub/demo",
+		"jsonUrl":      "https://example.com/json/demo",
+	}
+	if execErr := tmpl.Execute(&testBuf, mockData); execErr != nil {
+		return common.NewErrorf("Downloaded template failed execution check: %v", execErr)
 	}
 
 	targetDirs := []string{

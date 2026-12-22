@@ -1,7 +1,9 @@
 package random
 
 import (
-	"math/rand"
+	"crypto/rand"
+	"math/big"
+	mrand "math/rand"
 )
 
 var (
@@ -34,9 +36,30 @@ func init() {
 }
 
 func Seq(n int) string {
+	if n <= 0 {
+		return ""
+	}
 	runes := make([]rune, n)
 	for i := 0; i < n; i++ {
-		runes[i] = allSeq[rand.Intn(len(allSeq))]
+		runes[i] = allSeq[mrand.Intn(len(allSeq))]
+	}
+	return string(runes)
+}
+
+// CryptoSeq returns a cryptographically random alphanumeric string of length n.
+func CryptoSeq(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	runes := make([]rune, n)
+	maxIdx := big.NewInt(int64(len(allSeq)))
+	for i := 0; i < n; i++ {
+		idx, err := rand.Int(rand.Reader, maxIdx)
+		if err != nil {
+			runes[i] = allSeq[mrand.Intn(len(allSeq))]
+			continue
+		}
+		runes[i] = allSeq[idx.Int64()]
 	}
 	return string(runes)
 }
@@ -45,5 +68,5 @@ func Num(n int) int {
 	if n <= 0 {
 		return 0
 	}
-	return rand.Intn(n)
+	return mrand.Intn(n)
 }

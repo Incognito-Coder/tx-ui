@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/subtle"
 	"errors"
 
 	"x-ui/internal/database"
@@ -32,7 +33,7 @@ func (s *UserService) CheckUser(username string, password string, secret string)
 	user := &model.User{}
 
 	err := db.Model(model.User{}).
-		Where("username = ? and login_secret = ?", username, secret).
+		Where("username = ?", username).
 		First(user).
 		Error
 	if err == gorm.ErrRecordNotFound {
@@ -47,7 +48,9 @@ func (s *UserService) CheckUser(username string, password string, secret string)
 		return nil
 	}
 
-	if crypto.CheckPasswordHash(user.Password, password) {
+	passwordMatch := crypto.CheckPasswordHash(user.Password, password)
+	secretMatch := subtle.ConstantTimeCompare([]byte(user.LoginSecret), []byte(secret)) == 1
+	if passwordMatch && secretMatch {
 		return user
 	}
 
@@ -91,7 +94,10 @@ func (s *UserService) GetUserSecret(id int) *model.User {
 		Where("id = ?", id).
 		First(user).
 		Error
-	if err == gorm.ErrRecordNotFound {
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			logger.Warning("get user secret err:", err)
+		}
 		return nil
 	}
 	return user
@@ -102,7 +108,7 @@ func (s *UserService) CheckSecretExistence() (bool, error) {
 
 	var count int64
 	err := db.Model(model.User{}).
-		Where("login_secret IS NOT NULL").
+		Where("login_secret IS NOT NULL AND login_secret != ?", "").
 		Count(&count).
 		Error
 	if err != nil {

@@ -132,6 +132,9 @@ func (a *XraySettingController) warp(c *gin.Context) {
 	case "tunnel":
 		tunnel := c.PostForm("tunnel")
 		resp, err = a.WarpService.SetWarpTunnel(tunnel)
+	default:
+		pureJsonMsg(c, http.StatusBadRequest, false, "unsupported warp action")
+		return
 	}
 
 	jsonObj(c, resp, err)

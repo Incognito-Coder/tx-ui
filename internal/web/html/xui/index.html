@@ -1054,6 +1054,16 @@
         },
     };
 
+    const escapeLogHtml = (value) => {
+        if (value === undefined || value === null) return '';
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    };
+
     const logModal = {
         visible: false,
         logs: [],
@@ -1079,31 +1089,31 @@
             ];
 
             logs.forEach((log, index) => {
-                let [data, message] = log.split(" - ", 2);
+                let [data, message] = String(log ?? '').split(" - ", 2);
                 const parts = data.split(" ")
                 if (index > 0) formattedLogs += '<br>';
 
                 if (parts.length === 3) {
-                    const d = parts[0];
-                    const t = parts[1];
+                    const d = escapeLogHtml(parts[0]);
+                    const t = escapeLogHtml(parts[1]);
                     const level = parts[2];
                     const idx = levels.indexOf(level);
                     const levelIndex = idx !== -1 ? idx : 5;
 
                     //formattedLogs += `<span style="color: gray;">${index + 1}.</span>`;
                     formattedLogs += `<span style="color: ${levelColors[0]};">${d} ${t}</span> `;
-                    formattedLogs += `<span style="color: ${levelColors[levelIndex]}">${level}</span>`;
+                    formattedLogs += `<span style="color: ${levelColors[levelIndex]}">${escapeLogHtml(level)}</span>`;
                 } else {
                     const idx = levels.indexOf(data);
                     const levelIndex = idx !== -1 ? idx : 5;
-                    formattedLogs += `<span style="color: ${levelColors[levelIndex]}">${data}</span>`;
+                    formattedLogs += `<span style="color: ${levelColors[levelIndex]}">${escapeLogHtml(data)}</span>`;
                 }
 
                 if (message) {
                     if (message.startsWith("XRAY:"))
-                        message = "<b>XRAY: </b>" + message.substring(5);
+                        message = "<b>XRAY: </b>" + escapeLogHtml(message.substring(5));
                     else
-                        message = "<b>X-UI: </b>" + message;
+                        message = "<b>X-UI: </b>" + escapeLogHtml(message);
                 }
 
                 formattedLogs += message ? ' - ' + message : '';
@@ -1165,17 +1175,17 @@
                 }
 
                 let text = ``;
-                if (log.Email !== "") {
-                    text = `<td>${log.Email}</td>`;
+                if (log.Email !== undefined && log.Email !== null && log.Email !== "") {
+                    text = `<td>${escapeLogHtml(log.Email)}</td>`;
                 }
 
                 formattedLogs += `
 <tr ${outboundColor}>
-    <td><b>${new Date(log.DateTime).toLocaleString()}</b></td>
-    <td>${log.FromAddress}</td>
-    <td>${log.ToAddress}</td>
-    <td>${log.Inbound}</td>
-    <td>${log.Outbound}</td>
+    <td><b>${escapeLogHtml(new Date(log.DateTime).toLocaleString())}</b></td>
+    <td>${escapeLogHtml(log.FromAddress)}</td>
+    <td>${escapeLogHtml(log.ToAddress)}</td>
+    <td>${escapeLogHtml(log.Inbound)}</td>
+    <td>${escapeLogHtml(log.Outbound)}</td>
     ${text}
 </tr>
 `;

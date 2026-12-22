@@ -183,7 +183,7 @@ func exchangeTunnelDNSWithFallback(ctx context.Context, conn *gonet.UDPConn, add
 }
 
 func exchangeTunnelDNSQuery(ctx context.Context, conn *gonet.UDPConn, host string, qType dnsmessage.Type) (netip.Addr, error) {
-	name, err := dnsmessage.NewName(host + ".")
+	name, err := dnsmessage.NewName(strings.TrimSuffix(host, ".") + ".")
 	if err != nil {
 		return netip.Addr{}, fmt.Errorf("dns name %q: %w", host, err)
 	}
@@ -201,17 +201,19 @@ func exchangeTunnelDNSQuery(ctx context.Context, conn *gonet.UDPConn, host strin
 		return netip.Addr{}, fmt.Errorf("dns pack %q: %w", host, err)
 	}
 
-	buf := make([]byte, 512)
+	buf := make([]byte, 4096)
 	for attempt := 0; attempt < tunnelDNSAttempts; attempt++ {
-		select {
-		case <-ctx.Done():
-			return netip.Addr{}, ctx.Err()
-		default:
+		if err := ctx.Err(); err != nil {
+			return netip.Addr{}, err
 		}
 		if _, werr := conn.Write(wire); werr != nil {
 			return netip.Addr{}, fmt.Errorf("dns send %q: %w", host, werr)
 		}
-		if derr := conn.SetReadDeadline(time.Now().Add(tunnelDNSPacketTimeout)); derr != nil {
+		deadline := time.Now().Add(tunnelDNSPacketTimeout)
+		if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+			deadline = ctxDeadline
+		}
+		if derr := conn.SetReadDeadline(deadline); derr != nil {
 			return netip.Addr{}, fmt.Errorf("dns deadline %q: %w", host, derr)
 		}
 		for {

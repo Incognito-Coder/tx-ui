@@ -8,6 +8,7 @@ import (
 
 	"x-ui/internal/util/crypto"
 	"x-ui/internal/web/entity"
+	"x-ui/internal/web/locale"
 	"x-ui/internal/web/service"
 	"x-ui/internal/web/session"
 
@@ -106,6 +107,9 @@ func (a *SettingController) updateSetting(c *gin.Context) {
 		return
 	}
 	err = a.settingService.UpdateAllSetting(allSetting)
+	if err == nil {
+		_ = locale.RefreshBotLocalizer(&a.settingService)
+	}
 	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 }
 
@@ -156,12 +160,15 @@ func (a *SettingController) updateUser(c *gin.Context) {
 	err = a.userService.UpdateUser(user.Id, form.NewUsername, form.NewPassword)
 	if err == nil {
 		updatedUser, errGet := a.userService.GetUserById(user.Id)
-		if errGet == nil && updatedUser != nil {
-			session.SetLoginUser(c, updatedUser)
+		if errGet != nil {
+			err = errGet
+		} else if updatedUser == nil {
+			err = errors.New("updated user not found")
 		} else {
-			user.Username = form.NewUsername
-			user.Password, _ = crypto.HashPasswordAsBcrypt(form.NewPassword)
-			session.SetLoginUser(c, user)
+			session.SetLoginUser(c, updatedUser)
+			if saveErr := session.Save(c); saveErr != nil {
+				err = saveErr
+			}
 		}
 	}
 	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), err)
@@ -179,21 +186,36 @@ func (a *SettingController) updateSecret(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifySettings"), err)
 		return
 	}
-	user := session.GetLoginUser(c)
+	user := requireLoginUser(c)
+	if user == nil {
+		return
+	}
 	err = a.userService.UpdateUserSecret(user.Id, form.LoginSecret)
 	if err == nil {
 		user.LoginSecret = form.LoginSecret
 		session.SetLoginUser(c, user)
+		if saveErr := session.Save(c); saveErr != nil {
+			err = saveErr
+		}
 	}
-	jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), err)
+	if err != nil {
+		jsonMsg(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), err)
+		return
+	}
+	jsonMsgObj(c, I18nWeb(c, "pages.settings.toasts.modifyUser"), gin.H{"loginSecret": user.LoginSecret}, nil)
 }
 
 func (a *SettingController) getUserSecret(c *gin.Context) {
-	loginUser := session.GetLoginUser(c)
-	user := a.userService.GetUserSecret(loginUser.Id)
-	if user != nil {
-		jsonObj(c, user, nil)
+	loginUser := requireLoginUser(c)
+	if loginUser == nil {
+		return
 	}
+	user := a.userService.GetUserSecret(loginUser.Id)
+	if user == nil {
+		jsonMsg(c, I18nWeb(c, "obtain"), errors.New("user secret unavailable"))
+		return
+	}
+	jsonObj(c, gin.H{"loginSecret": user.LoginSecret}, nil)
 }
 
 func (a *SettingController) getDefaultXrayConfig(c *gin.Context) {

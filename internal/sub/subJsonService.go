@@ -178,11 +178,16 @@ func (s *SubJsonService) GetJson(subId string, host string) (string, string, err
 }
 
 func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, host string) []json_util.RawMessage {
-	localJson := *s
+	localJson := &SubJsonService{
+		configJson:       s.configJson,
+		defaultOutbounds: s.defaultOutbounds,
+		fragmentOrNoises: s.fragmentOrNoises,
+		mux:              s.mux,
+	}
 	if s.SubService != nil {
-		localSub := *s.SubService
+		localSub := s.SubService.cloneWith(s.SubService.remarkModel, s.SubService.datepicker)
 		localSub.address = host
-		localJson.SubService = &localSub
+		localJson.SubService = localSub
 	}
 
 	var newJsonArray []json_util.RawMessage

@@ -11,8 +11,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"x-ui/config"
 	"x-ui/internal/logger"
 	"x-ui/internal/util/common"
@@ -145,14 +147,14 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		}
 		engine.LoadHTMLFiles(files...)
 	} else {
-		// Check if custom folder exists and is not empty
-		if _, err := os.Stat(customFolder); err == nil {
-			template, err := s.getHtmlTemplate(engine.FuncMap, customFolder)
+		// Check if custom folder exists and contains templates
+		if _, err := os.Stat(filepath.Join(customFolder, "sub.html")); err == nil {
+			tmpl, err := s.getHtmlTemplate(engine.FuncMap, customFolder)
 			if err != nil {
 				logger.Error("Failed to get HTML template from custom folder:", err)
 				return nil, err
 			}
-			engine.SetHTMLTemplate(template)
+			engine.SetHTMLTemplate(tmpl)
 		} else {
 			// Fallback to embedded HTML files
 			tmpl := template.Must(template.New("").ParseFS(htmlFS, "html/*.html"))
@@ -292,13 +294,14 @@ func (s *Server) Start() (err error) {
 		return err
 	}
 
+	subDomain, _ := s.settingService.GetSubDomain()
 	if certFile != "" || keyFile != "" {
 		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 		if err == nil {
 			c := &tls.Config{
 				Certificates: []tls.Certificate{cert},
 			}
-			listener = network.NewAutoHttpsListener(listener)
+			listener = network.NewAutoHttpsListener(listener, subDomain)
 			listener = tls.NewListener(listener, c)
 			logger.Info("Sub server running HTTPS on", listener.Addr())
 		} else {
@@ -311,7 +314,8 @@ func (s *Server) Start() (err error) {
 	s.listener = listener
 
 	s.httpServer = &http.Server{
-		Handler: engine,
+		Handler:           engine,
+		ReadHeaderTimeout: 15 * time.Second,
 	}
 
 	go func() {
@@ -322,13 +326,14 @@ func (s *Server) Start() (err error) {
 }
 
 func (s *Server) Stop() error {
-	s.cancel()
-
 	var err1 error
 	var err2 error
 	if s.httpServer != nil {
-		err1 = s.httpServer.Shutdown(s.ctx)
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err1 = s.httpServer.Shutdown(shutdownCtx)
+		shutdownCancel()
 	}
+	s.cancel()
 	if s.listener != nil {
 		err2 = s.listener.Close()
 		if err2 != nil && (errors.Is(err2, net.ErrClosed) || strings.Contains(err2.Error(), "use of closed network connection")) {

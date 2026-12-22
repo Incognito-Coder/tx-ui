@@ -4,11 +4,17 @@ import "net"
 
 type AutoHttpsListener struct {
 	net.Listener
+	allowedDomain string
 }
 
-func NewAutoHttpsListener(listener net.Listener) net.Listener {
+func NewAutoHttpsListener(listener net.Listener, allowedDomain ...string) net.Listener {
+	domain := ""
+	if len(allowedDomain) > 0 {
+		domain = allowedDomain[0]
+	}
 	return &AutoHttpsListener{
-		Listener: listener,
+		Listener:      listener,
+		allowedDomain: domain,
 	}
 }
 
@@ -17,5 +23,5 @@ func (l *AutoHttpsListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NewAutoHttpsConn(conn), nil
+	return NewAutoHttpsConn(conn, l.allowedDomain), nil
 }

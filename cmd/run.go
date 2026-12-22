@@ -53,6 +53,11 @@ func RunWebServer() {
 	if err != nil {
 		log.Fatalf("Error initializing database: %v", err)
 	}
+	defer func() {
+		if err := database.CloseDB(); err != nil {
+			logger.Warning("Error closing database:", err)
+		}
+	}()
 
 	var server *web.Server
 	server = web.NewServer()
@@ -64,12 +69,15 @@ func RunWebServer() {
 
 	err = server.Start()
 	if err != nil {
+		_ = database.CloseDB()
 		log.Fatalf("Error starting web server: %v", err)
 		return
 	}
 
 	err = subServer.Start()
 	if err != nil {
+		_ = server.Stop()
+		_ = database.CloseDB()
 		log.Fatalf("Error starting sub server: %v", err)
 		return
 	}
@@ -103,6 +111,8 @@ func RunWebServer() {
 
 		err = subServer.Start()
 		if err != nil {
+			_ = server.Stop()
+			_ = database.CloseDB()
 			log.Fatalf("Error restarting sub server: %v", err)
 			return
 		}
@@ -117,8 +127,8 @@ func RunWebServer() {
 				logger.Info("Received SIGHUP signal. Restarting servers...")
 				restartServers()
 			default:
-				server.Stop()
-				subServer.Stop()
+				_ = server.Stop()
+				_ = subServer.Stop()
 				log.Println("Shutting down servers.")
 				return
 			}

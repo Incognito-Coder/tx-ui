@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,7 +11,6 @@ import (
 	"strings"
 
 	"x-ui/internal/database/model"
-	"x-ui/internal/logger"
 	"x-ui/internal/web/service"
 
 	"github.com/gin-gonic/gin"
@@ -71,6 +71,56 @@ func (a *NodeClientController) ensureClientScope(c *gin.Context, user *model.Use
 	return false
 }
 
+func (a *NodeClientController) ensureClientWriteScope(c *gin.Context, user *model.User, clientId int, deniedMsg string) bool {
+	if user == nil {
+		pureJsonMsg(c, http.StatusUnauthorized, false, I18nWeb(c, "pages.login.loginAgain"))
+		return false
+	}
+	if user.IsAdmin() || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
+		return true
+	}
+	if deniedMsg == "" {
+		deniedMsg = "Access denied to this client"
+	}
+	links, err := a.nodeClientService.GetLinks(clientId)
+	if err != nil || len(links) == 0 {
+		pureJsonMsg(c, http.StatusForbidden, false, deniedMsg)
+		return false
+	}
+	for _, l := range links {
+		if !user.CanAccessInbound(l.InboundId) {
+			pureJsonMsg(c, http.StatusForbidden, false, deniedMsg)
+			return false
+		}
+	}
+	return true
+}
+
+func isJSONPayload(c *gin.Context, trimmed []byte) bool {
+	return strings.Contains(strings.ToLower(c.GetHeader("Content-Type")), "application/json") ||
+		bytes.HasPrefix(trimmed, []byte("{")) ||
+		bytes.HasPrefix(trimmed, []byte("["))
+}
+
+func decodeClientPayload(c *gin.Context, dst interface{}) error {
+	raw, err := c.GetRawData()
+	if err != nil {
+		return err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if isJSONPayload(c, trimmed) {
+		if len(trimmed) == 0 {
+			return nil
+		}
+		return json.Unmarshal(trimmed, dst)
+	}
+	c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
+	if err := c.ShouldBind(dst); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	return nil
+}
+
 func (a *NodeClientController) list(c *gin.Context) {
 	user := requireLoginUser(c)
 	if user == nil {
@@ -113,8 +163,7 @@ func (a *NodeClientController) getOne(c *gin.Context) {
 
 	nc, err := a.nodeClientService.GetByID(id)
 	if err != nil {
-		jsonMsg(c, "Client not found", err)
-		c.Status(http.StatusNotFound)
+		pureJsonMsg(c, http.StatusNotFound, false, "Client not found")
 		return
 	}
 	if !a.ensureClientScope(c, user, nc.Id, "Access denied to this client") {
@@ -134,13 +183,9 @@ func (a *NodeClientController) create(c *gin.Context) {
 		InboundIds []int `json:"inboundIds" form:"inboundIds"`
 	}
 
-	raw, _ := c.GetRawData()
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &req)
-	}
-	if req.NodeClient.Email == "" {
-		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
-		_ = c.ShouldBind(&req)
+	if err := decodeClientPayload(c, &req); err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid request payload: "+err.Error())
+		return
 	}
 	if len(req.InboundIds) == 0 {
 		formIds := c.PostFormArray("inboundIds")
@@ -183,7 +228,12 @@ func (a *NodeClientController) create(c *gin.Context) {
 				Flow:      nc.Flow,
 			}
 		}
-		needRestart, _ = a.nodeClientService.SetLinks(nc.Id, links)
+		needRestart, err = a.nodeClientService.SetLinks(nc.Id, links)
+		if err != nil {
+			_, _ = a.nodeClientService.Delete(nc.Id)
+			jsonMsg(c, "Failed to set client links: "+err.Error(), err)
+			return
+		}
 	}
 
 	if needRestart {
@@ -206,16 +256,12 @@ func (a *NodeClientController) bulkCreate(c *gin.Context) {
 		InboundIds []int              `json:"inboundIds" form:"inboundIds"`
 	}
 
-	raw, _ := c.GetRawData()
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &req)
+	if err := decodeClientPayload(c, &req); err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid request payload: "+err.Error())
+		return
 	}
 	if len(req.Clients) == 0 {
-		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
-		_ = c.ShouldBind(&req)
-	}
-	if len(req.Clients) == 0 {
-		jsonMsg(c, "No clients provided", nil)
+		pureJsonMsg(c, http.StatusBadRequest, false, "No clients provided")
 		return
 	}
 	if len(req.InboundIds) == 0 {
@@ -268,7 +314,7 @@ func (a *NodeClientController) setLinks(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if !a.ensureClientScope(c, user, id, "Access denied to modify links for this client") {
+	if !a.ensureClientWriteScope(c, user, id, "Access denied to modify links for this client") {
 		return
 	}
 
@@ -276,17 +322,29 @@ func (a *NodeClientController) setLinks(c *gin.Context) {
 		Links []service.NodeClientLinkInput `json:"links" form:"links"`
 	}
 
-	raw, _ := c.GetRawData()
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &req)
+	raw, err := c.GetRawData()
+	if err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Failed to read request body")
+		return
 	}
-	if len(req.Links) == 0 {
-		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
-		_ = c.ShouldBind(&req)
-		if len(req.Links) == 0 {
-			if linksStr := c.PostForm("links"); linksStr != "" {
-				_ = json.Unmarshal([]byte(linksStr), &req.Links)
+	trimmed := bytes.TrimSpace(raw)
+	if isJSONPayload(c, trimmed) {
+		if len(trimmed) > 0 {
+			if err := json.Unmarshal(trimmed, &req); err != nil {
+				pureJsonMsg(c, http.StatusBadRequest, false, "Invalid JSON payload: "+err.Error())
+				return
 			}
+		}
+	} else {
+		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
+		if linksStr := c.PostForm("links"); linksStr != "" {
+			if err := json.Unmarshal([]byte(linksStr), &req.Links); err != nil {
+				pureJsonMsg(c, http.StatusBadRequest, false, "Invalid links payload: "+err.Error())
+				return
+			}
+		} else if err := c.ShouldBind(&req); err != nil && !errors.Is(err, io.EOF) {
+			pureJsonMsg(c, http.StatusBadRequest, false, "Invalid form payload: "+err.Error())
+			return
 		}
 	}
 
@@ -327,13 +385,9 @@ func (a *NodeClientController) bulkSetLinks(c *gin.Context) {
 		Flow       string `json:"flow" form:"flow"`
 	}
 
-	raw, _ := c.GetRawData()
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &req)
-	}
-	if len(req.ClientIds) == 0 {
-		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
-		_ = c.ShouldBind(&req)
+	if err := decodeClientPayload(c, &req); err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid request payload: "+err.Error())
+		return
 	}
 	if len(req.ClientIds) == 0 {
 		formIds := c.PostFormArray("clientIds")
@@ -347,7 +401,7 @@ func (a *NodeClientController) bulkSetLinks(c *gin.Context) {
 		}
 	}
 	if len(req.ClientIds) == 0 {
-		jsonMsg(c, "No clients selected", nil)
+		pureJsonMsg(c, http.StatusBadRequest, false, "No clients selected")
 		return
 	}
 	if len(req.InboundIds) == 0 && req.Action != "set" && req.Action != "replace" {
@@ -371,7 +425,7 @@ func (a *NodeClientController) bulkSetLinks(c *gin.Context) {
 		}
 		if user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
 			for _, cId := range req.ClientIds {
-				if !a.ensureClientScope(c, user, cId, fmt.Sprintf("Permission denied: client %d is outside your allowed inbound scope", cId)) {
+				if !a.ensureClientWriteScope(c, user, cId, fmt.Sprintf("Permission denied: client %d is outside your allowed inbound scope", cId)) {
 					return
 				}
 			}
@@ -462,14 +516,13 @@ func (a *NodeClientController) update(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+	if !a.ensureClientWriteScope(c, user, id, "Permission denied: client is outside your allowed scope") {
 		return
 	}
 
 	existing, err := a.nodeClientService.GetByID(id)
 	if err != nil || existing == nil {
-		jsonMsg(c, "Client not found", err)
-		c.Status(http.StatusNotFound)
+		pureJsonMsg(c, http.StatusNotFound, false, "Client not found")
 		return
 	}
 
@@ -478,15 +531,30 @@ func (a *NodeClientController) update(c *gin.Context) {
 		InboundIds *[]int `json:"inboundIds" form:"inboundIds"`
 	}
 
-	raw, _ := c.GetRawData()
-	var rawMap map[string]interface{}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &rawMap)
-		_ = json.Unmarshal(raw, &req)
+	raw, err := c.GetRawData()
+	if err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Failed to read request body")
+		return
 	}
-	if rawMap == nil {
+	trimmed := bytes.TrimSpace(raw)
+	var rawMap map[string]interface{}
+	if isJSONPayload(c, trimmed) {
+		if len(trimmed) > 0 {
+			if err := json.Unmarshal(trimmed, &rawMap); err != nil {
+				pureJsonMsg(c, http.StatusBadRequest, false, "Invalid JSON payload: "+err.Error())
+				return
+			}
+			if err := json.Unmarshal(trimmed, &req); err != nil {
+				pureJsonMsg(c, http.StatusBadRequest, false, "Invalid JSON payload: "+err.Error())
+				return
+			}
+		}
+	} else {
 		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
-		_ = c.ShouldBind(&req)
+		if err := c.ShouldBind(&req); err != nil && !errors.Is(err, io.EOF) {
+			pureJsonMsg(c, http.StatusBadRequest, false, "Invalid form payload: "+err.Error())
+			return
+		}
 	}
 
 	firstMapVal := func(keys ...string) (interface{}, bool) {
@@ -721,7 +789,8 @@ func (a *NodeClientController) update(c *gin.Context) {
 		}
 		linkRestart, errLink := a.nodeClientService.SetLinks(id, links)
 		if errLink != nil {
-			logger.Warningf("Failed to update links for client %d: %v", id, errLink)
+			jsonMsg(c, "Failed to update links for client: "+errLink.Error(), errLink)
+			return
 		}
 		if linkRestart {
 			needRestart = true
@@ -747,7 +816,7 @@ func (a *NodeClientController) del(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+	if !a.ensureClientWriteScope(c, user, id, "Permission denied: client is outside your allowed scope") {
 		return
 	}
 
@@ -776,13 +845,9 @@ func (a *NodeClientController) bulkDel(c *gin.Context) {
 		Ids []int `json:"ids" form:"ids"`
 	}
 
-	raw, _ := c.GetRawData()
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &req)
-	}
-	if len(req.Ids) == 0 {
-		c.Request.Body = io.NopCloser(bytes.NewBuffer(raw))
-		_ = c.ShouldBind(&req)
+	if err := decodeClientPayload(c, &req); err != nil {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid request payload: "+err.Error())
+		return
 	}
 	if len(req.Ids) == 0 {
 		formIds := c.PostFormArray("ids")
@@ -797,12 +862,12 @@ func (a *NodeClientController) bulkDel(c *gin.Context) {
 	}
 
 	if len(req.Ids) == 0 {
-		jsonMsg(c, "No clients selected", nil)
+		pureJsonMsg(c, http.StatusBadRequest, false, "No clients selected")
 		return
 	}
 	if !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != "" {
 		for _, cId := range req.Ids {
-			if !a.ensureClientScope(c, user, cId, fmt.Sprintf("Permission denied: client %d is outside your allowed inbound scope", cId)) {
+			if !a.ensureClientWriteScope(c, user, cId, fmt.Sprintf("Permission denied: client %d is outside your allowed inbound scope", cId)) {
 				return
 			}
 		}
@@ -861,6 +926,14 @@ func (a *NodeClientController) addLink(c *gin.Context) {
 		return
 	}
 
+	user := requireStaffWrite(c, "clients:edit", 0, "Permission denied to link to this inbound")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientWriteScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+		return
+	}
+
 	var req struct {
 		InboundId int    `json:"inboundId" form:"inboundId"`
 		Flow      string `json:"flow"      form:"flow"`
@@ -868,11 +941,15 @@ func (a *NodeClientController) addLink(c *gin.Context) {
 
 	err = c.ShouldBind(&req)
 	if err != nil {
-		jsonMsg(c, "Invalid request", err)
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid request: "+err.Error())
 		return
 	}
-
-	if requireStaffWrite(c, "clients:edit", req.InboundId, "Permission denied to link to this inbound") == nil {
+	if req.InboundId <= 0 {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid inbound ID")
+		return
+	}
+	if !user.CanAccessInbound(req.InboundId) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to link to this inbound")
 		return
 	}
 
@@ -896,12 +973,16 @@ func (a *NodeClientController) removeLink(c *gin.Context) {
 	}
 
 	inboundId, err := strconv.Atoi(c.Param("inboundId"))
-	if err != nil {
-		jsonMsg(c, "Invalid inbound ID", err)
+	if err != nil || inboundId <= 0 {
+		pureJsonMsg(c, http.StatusBadRequest, false, "Invalid inbound ID")
 		return
 	}
 
-	if requireStaffWrite(c, "clients:edit", inboundId, "Permission denied to remove link from this inbound") == nil {
+	user := requireStaffWrite(c, "clients:edit", inboundId, "Permission denied to remove link from this inbound")
+	if user == nil {
+		return
+	}
+	if !a.ensureClientScope(c, user, id, "Access denied to modify links for this client") || !user.CanAccessInbound(inboundId) {
 		return
 	}
 
@@ -951,7 +1032,7 @@ func (a *NodeClientController) resetTraffic(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+	if !a.ensureClientWriteScope(c, user, id, "Permission denied: client is outside your allowed scope") {
 		return
 	}
 
@@ -980,7 +1061,7 @@ func (a *NodeClientController) toggle(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+	if !a.ensureClientWriteScope(c, user, id, "Permission denied: client is outside your allowed scope") {
 		return
 	}
 
@@ -1078,7 +1159,7 @@ func (a *NodeClientController) clearDevices(c *gin.Context) {
 	if user == nil {
 		return
 	}
-	if !a.ensureClientScope(c, user, id, "Permission denied: client is outside your allowed scope") {
+	if !a.ensureClientWriteScope(c, user, id, "Permission denied: client is outside your allowed scope") {
 		return
 	}
 	if err := a.nodeClientService.ClearDevices(id); err != nil {

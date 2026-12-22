@@ -191,6 +191,11 @@ func (s *socks5EgressServer) acceptLoop(ln net.Listener, closing chan struct{}) 
 			default:
 			}
 			logger.Warningf("amneziawgnet: egress accept: %v", err)
+			select {
+			case <-closing:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
 			continue
 		}
 		select {
@@ -437,10 +442,7 @@ func (s *socks5EgressServer) relayTCP(dev *Device, tag string, upstream net.Conn
 	if _, err := upstream.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
 		return
 	}
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(tunnelConn, upstream); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(upstream, tunnelConn); done <- struct{}{} }()
-	<-done
+	pipeBothWays(upstream, tunnelConn)
 }
 
 // udpControl is the control half of one UDP ASSOCIATE: the TCP connection
@@ -476,10 +478,20 @@ func (s *socks5EgressServer) relayUDP(dev *Device, tag string, ctl udpControl, _
 	}
 
 	sessions := &udpEgressSessions{m: map[netip.AddrPort]*egressUDPSession{}}
+	resolveCtx, cancelResolve := context.WithCancel(context.Background())
+
+	defer func() {
+		cancelResolve()
+		sessions.closeAll()
+		_ = udpConn.Close()
+		sessions.wg.Wait()
+	}()
 
 	// Reader: strip per-datagram SOCKS5 headers and forward into the tunnel;
 	// only the associated client's address is accepted.
+	sessions.wg.Add(1)
 	go func() {
+		defer sessions.wg.Done()
 		var client netip.AddrPort
 		buf := make([]byte, 65536)
 		for {
@@ -507,13 +519,17 @@ func (s *socks5EgressServer) relayUDP(dev *Device, tag string, ctl udpControl, _
 				}
 				// Resolve off reader loop so slow tunnel DNS lookups do not
 				// stall other destinations on this association.
+				sessions.wg.Add(1)
 				go func(client netip.AddrPort, name string, port uint16, hdrLen int, datagram []byte) {
+					defer sessions.wg.Done()
 					dnsSrv := s.currentDNSServer(tag)
-					rctx, rcancel := context.WithTimeout(context.Background(), tunnelResolveTimeout)
+					rctx, rcancel := context.WithTimeout(resolveCtx, tunnelResolveTimeout)
 					daddr, rerr := resolveTunnelVia(rctx, dev, tag, dnsSrv, name)
 					rcancel()
 					if rerr != nil {
-						logger.Warningf("amneziawgnet: egress %q: resolve udp %q (dns=%s): %v", tag, name, dnsSrv, rerr)
+						if !errors.Is(rerr, context.Canceled) {
+							logger.Warningf("amneziawgnet: egress %q: resolve udp %q (dns=%s): %v", tag, name, dnsSrv, rerr)
+						}
 						return
 					}
 					s.deliverUDPDatagram(dev, tag, udpConn, client, sessions, netip.AddrPortFrom(daddr, port), datagram[hdrLen:])
@@ -540,7 +556,6 @@ func (s *socks5EgressServer) relayUDP(dev *Device, tag string, ctl udpControl, _
 	buf := make([]byte, 512)
 	for {
 		if _, err := ctl.conn.Read(buf); err != nil {
-			sessions.closeAll()
 			return
 		}
 	}
@@ -549,13 +564,18 @@ func (s *socks5EgressServer) relayUDP(dev *Device, tag string, ctl udpControl, _
 // udpEgressSessions guards the association's session map: the reader
 // goroutine inserts while the control-conn teardown iterates.
 type udpEgressSessions struct {
-	mu sync.Mutex
-	m  map[netip.AddrPort]*egressUDPSession
+	mu     sync.Mutex
+	closed bool
+	m      map[netip.AddrPort]*egressUDPSession
+	wg     sync.WaitGroup
 }
 
 func (s *udpEgressSessions) getOrDial(dev *Device, tag string, udpConn *net.UDPConn, client netip.AddrPort, dst netip.AddrPort) *egressUDPSession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
 	if sess, ok := s.m[dst]; ok {
 		return sess
 	}
@@ -575,16 +595,18 @@ func (s *udpEgressSessions) getOrDial(dev *Device, tag string, udpConn *net.UDPC
 	}
 	sess := &egressUDPSession{dst: dst, conn: conn}
 	s.m[dst] = sess
+	s.wg.Add(1)
 	go pumpUDPEgress(udpConn, client, sess, s)
 	return sess
 }
 
 func (s *udpEgressSessions) closeAll() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.closed = true
 	for _, sess := range s.m {
 		sess.conn.Close()
 	}
+	s.mu.Unlock()
 }
 
 // deliverUDPDatagram forwards one payload to dst through the tunnel endpoint.
@@ -605,6 +627,7 @@ func (s *socks5EgressServer) deliverUDPDatagram(dev *Device, tag string, udpConn
 // pumpUDPEgress reads replies from one connected tunnel endpoint and writes
 // them back to the associated client as SOCKS5 UDP datagrams.
 func pumpUDPEgress(udpConn *net.UDPConn, client netip.AddrPort, sess *egressUDPSession, sessions *udpEgressSessions) {
+	defer sessions.wg.Done()
 	defer func() {
 		sessions.mu.Lock()
 		delete(sessions.m, sess.dst)

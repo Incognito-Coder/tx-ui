@@ -1046,7 +1046,7 @@ class TcpMask extends CommonClass {
 
     static async fetchXmcProfile(profile) {
         if (!profile || !profile.username) return;
-        const msg = await HttpUtil.post('/panel/server/getMinecraftProfile', { username: profile.username });
+        const msg = await HttpUtil.post('/panel/api/server/getMinecraftProfile', { username: profile.username });
         if (msg.success && msg.obj) {
             Object.assign(profile, msg.obj);
         }

@@ -43,6 +43,15 @@ func NewSubService(showInfo bool, remarkModel string) *SubService {
 	}
 }
 
+func (s *SubService) cloneWith(remarkModel string, datepicker string) *SubService {
+	return &SubService{
+		address:     s.address,
+		showInfo:    s.showInfo,
+		remarkModel: remarkModel,
+		datepicker:  datepicker,
+	}
+}
+
 func (s *SubService) getNodeHostMap() map[int]string {
 	nodeHosts := make(map[int]string)
 	var nodes []model.Node
@@ -133,9 +142,7 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 				inbound.StreamSettings = streamSettings
 			}
 		}
-		localSvc := *s
-		localSvc.remarkModel = remarkModel
-		localSvc.datepicker = datepicker
+		localSvc := s.cloneWith(remarkModel, datepicker)
 		localSvc.address = localSvc.resolveInboundAddress(inbound, host, nodeHosts)
 
 		for _, client := range clients {
@@ -478,9 +485,7 @@ func (s *SubService) GetConfigLinksByEmail(email string) (string, []string, erro
 				inbound.StreamSettings = streamSettings
 			}
 		}
-		localSvc := *s
-		localSvc.remarkModel = remarkModel
-		localSvc.datepicker = datepicker
+		localSvc := s.cloneWith(remarkModel, datepicker)
 		localSvc.address = localSvc.resolveInboundAddress(inbound, baseHost, nodeHosts)
 		for _, c := range clients {
 			if strings.EqualFold(c.Email, canonicalEmail) {

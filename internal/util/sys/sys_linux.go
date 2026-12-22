@@ -18,25 +18,39 @@ func getLinesNum(filename string) (int, error) {
 	defer file.Close()
 
 	sum := 0
+	lastEndedWithNewline := true
+	hasBytes := false
 	buf := make([]byte, 8192)
 	for {
 		n, err := file.Read(buf)
-
-		var buffPosition int
-		for {
-			i := bytes.IndexByte(buf[buffPosition:n], '\n')
-			if i < 0 {
-				break
+		if n > 0 {
+			hasBytes = true
+			lastEndedWithNewline = buf[n-1] == '\n'
+			var buffPosition int
+			for {
+				i := bytes.IndexByte(buf[buffPosition:n], '\n')
+				if i < 0 {
+					break
+				}
+				buffPosition += i + 1
+				sum++
 			}
-			buffPosition += i + 1
-			sum++
 		}
 
 		if err == io.EOF {
 			break
 		} else if err != nil {
 			return 0, err
+		} else if n == 0 {
+			break
 		}
+	}
+	if hasBytes && !lastEndedWithNewline {
+		sum++
+	}
+	// /proc/net/{tcp,tcp6,udp,udp6} begin with a column header line.
+	if sum > 0 {
+		sum--
 	}
 	return sum, nil
 }

@@ -16,18 +16,24 @@ import (
 )
 
 func getRemoteIp(c *gin.Context) string {
-	value := c.GetHeader("X-Real-IP")
-	if value != "" {
-		return value
+	if value := strings.TrimSpace(c.GetHeader("X-Real-IP")); value != "" {
+		if ip := net.ParseIP(value); ip != nil {
+			return ip.String()
+		}
 	}
-	value = c.GetHeader("X-Forwarded-For")
-	if value != "" {
-		ips := strings.Split(value, ",")
-		return ips[0]
+	if value := c.GetHeader("X-Forwarded-For"); value != "" {
+		for _, part := range strings.Split(value, ",") {
+			trimmed := strings.TrimSpace(part)
+			if ip := net.ParseIP(trimmed); ip != nil {
+				return ip.String()
+			}
+		}
 	}
 	addr := c.Request.RemoteAddr
-	ip, _, _ := net.SplitHostPort(addr)
-	return ip
+	if ip, _, err := net.SplitHostPort(addr); err == nil {
+		return ip
+	}
+	return strings.Trim(addr, "[]")
 }
 
 func jsonMsg(c *gin.Context, msg string, err error) {
@@ -124,6 +130,34 @@ func html(c *gin.Context, name string, title string, data gin.H) {
 	htmlStatus(c, http.StatusOK, name, title, data)
 }
 
+func requireBackupUser(c *gin.Context) *model.User {
+	return requireUserPermission(c, func(u *model.User) bool {
+		return u.CanBackup()
+	}, I18nWeb(c, "pages.forbidden.databaseDenied"))
+}
+
+func sanitizeHostHeader(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(raw, ','); idx >= 0 {
+		raw = strings.TrimSpace(raw[:idx])
+	}
+	if strings.ContainsAny(raw, " \t\r\n/\\@?#'\"<>") {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(raw); err == nil {
+		raw = host
+	} else if strings.HasPrefix(raw, "[") && strings.HasSuffix(raw, "]") {
+		raw = strings.Trim(raw, "[]")
+	} else if strings.Count(raw, ":") == 1 {
+		hostPart, _, _ := strings.Cut(raw, ":")
+		raw = hostPart
+	}
+	return raw
+}
+
 func htmlStatus(c *gin.Context, status int, name string, title string, data gin.H) {
 	if data == nil {
 		data = gin.H{}
@@ -132,23 +166,29 @@ func htmlStatus(c *gin.Context, status int, name string, title string, data gin.
 	if _, exists := data["user"]; !exists {
 		data["user"] = session.GetLoginUser(c)
 	}
-	host := c.GetHeader("X-Forwarded-Host")
+	host := sanitizeHostHeader(c.GetHeader("X-Forwarded-Host"))
 	if host == "" {
-		host = c.GetHeader("X-Real-IP")
+		if realIP := net.ParseIP(strings.TrimSpace(c.GetHeader("X-Real-IP"))); realIP != nil {
+			host = realIP.String()
+		}
 	}
 	if host == "" {
-		var err error
-		host, _, err = net.SplitHostPort(c.Request.Host)
-		if err != nil {
-			host = c.Request.Host
-		}
+		host = sanitizeHostHeader(c.Request.Host)
 	}
 	data["host"] = host
 	data["request_uri"] = c.Request.URL.Path
 	if _, exists := data["base_path"]; !exists {
 		data["base_path"] = c.GetString("base_path")
 	}
-	c.HTML(status, name, getContext(data))
+	renderedData := getContext(data)
+	if rawRenderer, exists := c.Get("html_renderer"); exists {
+		if renderer, ok := rawRenderer.(func(*gin.Context, int, string, any) error); ok && renderer != nil {
+			if err := renderer(c, status, name, renderedData); err == nil {
+				return
+			}
+		}
+	}
+	c.HTML(status, name, renderedData)
 }
 
 func render403(c *gin.Context, reasonKey string) {

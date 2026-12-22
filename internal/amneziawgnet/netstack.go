@@ -61,10 +61,12 @@ func createNetTUNWithStack(localAddresses []netip.Addr, mtu int) (awgtun.Device,
 	}
 	sackEnabledOpt := tcpip.TCPSACKEnabled(true)
 	if err := dev.stack.SetTransportProtocolOption(tcp.ProtocolNumber, &sackEnabledOpt); err != nil {
+		_ = dev.Close()
 		return nil, nil, fmt.Errorf("amneziawgnet: enable TCP SACK: %s", err)
 	}
 	dev.notifyHandle = dev.ep.AddNotify(dev)
 	if err := dev.stack.CreateNIC(1, dev.ep); err != nil {
+		_ = dev.Close()
 		return nil, nil, fmt.Errorf("amneziawgnet: CreateNIC: %s", err)
 	}
 
@@ -86,6 +88,7 @@ func createNetTUNWithStack(localAddresses []netip.Addr, mtu int) (awgtun.Device,
 			AddressWithPrefix: tcpip.AddrFromSlice(ip.AsSlice()).WithPrefix(),
 		}
 		if err := dev.stack.AddProtocolAddress(1, protoAddr, stack.AddressProperties{}); err != nil {
+			_ = dev.Close()
 			return nil, nil, fmt.Errorf("amneziawgnet: AddProtocolAddress(%v): %s", ip, err)
 		}
 	}
@@ -199,7 +202,9 @@ func (t *stackTun) Close() error {
 
 	t.stack.RemoveNIC(1)
 	t.stack.Close()
-	t.ep.RemoveNotify(t.notifyHandle)
+	if t.notifyHandle != nil {
+		t.ep.RemoveNotify(t.notifyHandle)
+	}
 	t.ep.Close()
 	if t.events != nil {
 		close(t.events)

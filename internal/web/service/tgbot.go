@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net"
 	"net/url"
 	"os"
@@ -445,9 +446,9 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 		msg += t.I18nBot("tgbot.commands.help")
 		msg += t.I18nBot("tgbot.commands.pleaseChoose")
 	case "start":
-		msg += t.I18nBot("tgbot.commands.start", "Firstname=="+message.From.FirstName)
+		msg += t.I18nBot("tgbot.commands.start", "Firstname=="+html.EscapeString(message.From.FirstName))
 		if isAdmin {
-			msg += t.I18nBot("tgbot.commands.welcome", "Hostname=="+hostname)
+			msg += t.I18nBot("tgbot.commands.welcome", "Hostname=="+html.EscapeString(hostname))
 		}
 		msg += "\n\n" + t.I18nBot("tgbot.commands.pleaseChoose")
 	case "status":
@@ -503,7 +504,7 @@ func (t *Tgbot) answerCommand(message *telego.Message, chatId int64, isAdmin boo
 			if t.xrayService.IsXrayRunning() {
 				err := t.xrayService.RestartXray(force)
 				if err != nil {
-					msg += t.I18nBot("tgbot.commands.restartFailed", "Error=="+err.Error())
+					msg += t.I18nBot("tgbot.commands.restartFailed", "Error=="+html.EscapeString(err.Error()))
 				} else {
 					msg += t.I18nBot("tgbot.commands.restartSuccess")
 				}
@@ -1411,7 +1412,11 @@ func (t *Tgbot) prepareServerUsageInfo() string {
 	}
 
 	info += t.I18nBot("tgbot.messages.serverUpTime", "UpTime=="+strconv.FormatUint(t.lastStatus.Uptime/86400, 10), "Unit=="+t.I18nBot("tgbot.days"))
-	info += t.I18nBot("tgbot.messages.serverLoad", "Load1=="+strconv.FormatFloat(t.lastStatus.Loads[0], 'f', 2, 64), "Load2=="+strconv.FormatFloat(t.lastStatus.Loads[1], 'f', 2, 64), "Load3=="+strconv.FormatFloat(t.lastStatus.Loads[2], 'f', 2, 64))
+	var load1, load5, load15 float64
+	if len(t.lastStatus.Loads) >= 3 {
+		load1, load5, load15 = t.lastStatus.Loads[0], t.lastStatus.Loads[1], t.lastStatus.Loads[2]
+	}
+	info += t.I18nBot("tgbot.messages.serverLoad", "Load1=="+strconv.FormatFloat(load1, 'f', 2, 64), "Load2=="+strconv.FormatFloat(load5, 'f', 2, 64), "Load3=="+strconv.FormatFloat(load15, 'f', 2, 64))
 	info += t.I18nBot("tgbot.messages.serverMemory", "Current=="+common.FormatTraffic(int64(t.lastStatus.Mem.Current)), "Total=="+common.FormatTraffic(int64(t.lastStatus.Mem.Total)))
 	info += t.I18nBot("tgbot.messages.onlinesCount", "Count=="+fmt.Sprint(len(onlines)))
 	info += t.I18nBot("tgbot.messages.tcpCount", "Count=="+strconv.Itoa(t.lastStatus.TcpCount))
@@ -1437,16 +1442,17 @@ func (t *Tgbot) UserLoginNotify(username string, ip string, time string, status 
 	}
 
 	msg := ""
+	safeHost := html.EscapeString(hostname)
 	if status == LoginSuccess {
 		msg += t.I18nBot("tgbot.messages.loginSuccess")
-		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+hostname)
+		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+safeHost)
 	} else if status == LoginFail {
 		msg += t.I18nBot("tgbot.messages.loginFailed")
-		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+hostname)
+		msg += t.I18nBot("tgbot.messages.hostname", "Hostname=="+safeHost)
 	}
-	msg += t.I18nBot("tgbot.messages.username", "Username=="+username)
-	msg += t.I18nBot("tgbot.messages.ip", "IP=="+ip)
-	msg += t.I18nBot("tgbot.messages.time", "Time=="+time)
+	msg += t.I18nBot("tgbot.messages.username", "Username=="+html.EscapeString(username))
+	msg += t.I18nBot("tgbot.messages.ip", "IP=="+html.EscapeString(ip))
+	msg += t.I18nBot("tgbot.messages.time", "Time=="+html.EscapeString(time))
 	t.SendMsgToTgbotAdmins(msg)
 }
 

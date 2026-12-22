@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"embed"
 	"errors"
@@ -123,11 +124,12 @@ func (f *wrapAssetsFileInfo) ModTime() time.Time {
 type Server struct {
 	httpServer *http.Server
 	listener   net.Listener
+	tlsConfig  *tls.Config
+	tlsEnabled bool
 
-	index  *controller.IndexController
-	server *controller.ServerController
-	panel  *controller.XUIController
-	api    *controller.APIController
+	index *controller.IndexController
+	panel *controller.XUIController
+	api   *controller.APIController
 
 	xrayService    service.XrayService
 	settingService service.SettingService
@@ -223,19 +225,38 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	engine.Use(gzip.Gzip(gzip.DefaultCompression))
 	assetsBasePath := basePath + "assets/"
 
-	store := cookie.NewStore(secret)
+	certFile, _ := s.settingService.GetCertFile()
+	keyFile, _ := s.settingService.GetKeyFile()
+	s.tlsConfig = nil
+	s.tlsEnabled = false
+	if certFile != "" || keyFile != "" {
+		if cert, certErr := tls.LoadX509KeyPair(certFile, keyFile); certErr == nil {
+			s.tlsConfig = &tls.Config{
+				Certificates: []tls.Certificate{cert},
+			}
+			s.tlsEnabled = true
+		} else {
+			logger.Error("Error loading certificates:", certErr)
+		}
+	}
+
+	authKey := sha256.Sum256(append([]byte("tx-ui-cookie-auth:"), secret...))
+	encKey := sha256.Sum256(append([]byte("tx-ui-cookie-enc:"), secret...))
+	store := cookie.NewStore(authKey[:], encKey[:])
 	// Configure default session cookie options, including expiration (MaxAge)
 	if sessionMaxAge, err := s.settingService.GetSessionMaxAge(); err == nil {
 		store.Options(sessions.Options{
 			Path:     "/",
 			MaxAge:   sessionMaxAge * 60, // minutes -> seconds
 			HttpOnly: true,
+			Secure:   s.tlsEnabled,
 			SameSite: http.SameSiteLaxMode,
 		})
 	}
 	engine.Use(sessions.Sessions("tx-ui", store))
 	engine.Use(func(c *gin.Context) {
 		c.Set("base_path", basePath)
+		c.Set("tls_enabled", s.tlsEnabled)
 	})
 	engine.Use(func(c *gin.Context) {
 		uri := c.Request.RequestURI
@@ -272,11 +293,39 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 		engine.StaticFS(basePath+"assets", http.FS(os.DirFS("internal/web/assets")))
 	} else {
 		// for production
-		template, err := s.getHtmlTemplate(funcMap)
+		baseTmpl, err := s.getHtmlTemplate(funcMap)
 		if err != nil {
 			return nil, err
 		}
-		engine.SetHTMLTemplate(template)
+		engine.SetHTMLTemplate(baseTmpl)
+
+		localeTemplates := make(map[string]*template.Template)
+		for _, tag := range locale.LoadedLocaleTags() {
+			loc := locale.NewLocalizerForTag(tag)
+			tMap := template.FuncMap{
+				"i18n": func(key string, params ...string) string {
+					return locale.I18nWithLocalizer(loc, key, params...)
+				},
+			}
+			if tmpl, parseErr := s.getHtmlTemplate(tMap); parseErr == nil {
+				localeTemplates[tag] = tmpl
+			}
+		}
+		engine.Use(func(c *gin.Context) {
+			tag := c.GetString("locale_tag")
+			if tmpl, ok := localeTemplates[tag]; ok {
+				c.Set("html_renderer", func(ctx *gin.Context, status int, name string, data any) error {
+					var buf bytes.Buffer
+					if err := tmpl.ExecuteTemplate(&buf, name, data); err != nil {
+						return err
+					}
+					ctx.Data(status, "text/html; charset=utf-8", buf.Bytes())
+					return nil
+				})
+			}
+			c.Next()
+		})
+
 		engine.StaticFS(basePath+"assets", http.FS(&wrapAssetsFS{FS: assetsFS}))
 	}
 
@@ -339,7 +388,6 @@ func (s *Server) initRouter() (*gin.Engine, error) {
 	})
 
 	s.index = controller.NewIndexController(g)
-	s.server = controller.NewServerController(g)
 	s.panel = controller.NewXUIController(g)
 	s.api = controller.NewAPIController(g)
 
@@ -475,14 +523,6 @@ func (s *Server) Start() (err error) {
 		return err
 	}
 
-	certFile, err := s.settingService.GetCertFile()
-	if err != nil {
-		return err
-	}
-	keyFile, err := s.settingService.GetKeyFile()
-	if err != nil {
-		return err
-	}
 	listen, err := s.settingService.GetListen()
 	if err != nil {
 		return err
@@ -491,31 +531,24 @@ func (s *Server) Start() (err error) {
 	if err != nil {
 		return err
 	}
+	webDomain, _ := s.settingService.GetWebDomain()
 	listenAddr := net.JoinHostPort(listen, strconv.Itoa(port))
 	listener, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return err
 	}
-	if certFile != "" || keyFile != "" {
-		cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-		if err == nil {
-			c := &tls.Config{
-				Certificates: []tls.Certificate{cert},
-			}
-			listener = network.NewAutoHttpsListener(listener)
-			listener = tls.NewListener(listener, c)
-			logger.Info("Web server running HTTPS on", listener.Addr())
-		} else {
-			logger.Error("Error loading certificates:", err)
-			logger.Info("Web server running HTTP on", listener.Addr())
-		}
+	if s.tlsEnabled && s.tlsConfig != nil {
+		listener = network.NewAutoHttpsListener(listener, webDomain)
+		listener = tls.NewListener(listener, s.tlsConfig)
+		logger.Info("Web server running HTTPS on", listener.Addr())
 	} else {
 		logger.Info("Web server running HTTP on", listener.Addr())
 	}
 	s.listener = listener
 
 	s.httpServer = &http.Server{
-		Handler: engine,
+		Handler:           engine,
+		ReadHeaderTimeout: 15 * time.Second,
 	}
 
 	go func() {
@@ -534,7 +567,6 @@ func (s *Server) Start() (err error) {
 }
 
 func (s *Server) Stop() error {
-	s.cancel()
 	s.xrayService.StopXray()
 	mtproto.GetManager().StopAll()
 	amneziawgnet.GetManager().StopAll()
@@ -548,8 +580,11 @@ func (s *Server) Stop() error {
 	var err1 error
 	var err2 error
 	if s.httpServer != nil {
-		err1 = s.httpServer.Shutdown(s.ctx)
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err1 = s.httpServer.Shutdown(shutdownCtx)
+		shutdownCancel()
 	}
+	s.cancel()
 	if s.listener != nil {
 		err2 = s.listener.Close()
 		if err2 != nil && (errors.Is(err2, net.ErrClosed) || strings.Contains(err2.Error(), "use of closed network connection")) {

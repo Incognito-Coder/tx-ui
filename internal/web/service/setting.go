@@ -32,7 +32,7 @@ var defaultValueMap = map[string]string{
 	"webPort":             "2053",
 	"webCertFile":         "",
 	"webKeyFile":          "",
-	"secret":              random.Seq(32),
+	"secret":              random.CryptoSeq(32),
 	"webBasePath":         "/",
 	"sessionMaxAge":       "360",
 	"pageSize":            "50",
@@ -766,8 +766,11 @@ func (s *SettingService) FactoryReset() error {
 	_ = os.Remove("/etc/x-ui/html/sub.html")
 	_ = os.Remove("/etc/x-ui/html/index.html")
 
-	// 3. Populate all default settings from defaultValueMap
+	// 3. Populate all default settings from defaultValueMap (rotating session secret)
 	for key, value := range defaultValueMap {
+		if key == "secret" {
+			value = random.CryptoSeq(32)
+		}
 		_ = s.saveSetting(key, value)
 	}
 

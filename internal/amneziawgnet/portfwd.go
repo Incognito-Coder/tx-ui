@@ -214,7 +214,13 @@ func (s *PortForwardSet) Reconcile(inst amneziawg.Instance) {
 		ln.Close()
 	}
 	for _, key := range toOpen {
-		ln := openPortForwardListener(s.gstack, s.inboundID, key, s.targetFor)
+		ln := openPortForwardListener(s.gstack, s.inboundID, key, s.targetFor, func(closedLn portForwardListener) {
+			s.mu.Lock()
+			if cur, ok := s.listeners[key]; ok && cur == closedLn {
+				delete(s.listeners, key)
+			}
+			s.mu.Unlock()
+		})
 		if ln == nil {
 			continue
 		}
@@ -254,10 +260,10 @@ func (s *PortForwardSet) Close() {
 // into the portForwardListener interface would be a non-nil interface
 // holding a nil pointer, Go's classic trap, so the concrete pointer is
 // checked before it's ever assigned into the interface-typed return.
-func openPortForwardListener(gstack *stack.Stack, inboundID int, key portForwardKey, target portForwardTargetFunc) portForwardListener {
+func openPortForwardListener(gstack *stack.Stack, inboundID int, key portForwardKey, target portForwardTargetFunc, onExit func(portForwardListener)) portForwardListener {
 	switch key.proto {
 	case tcpForward:
-		if ln := listenPortForwardTCP(gstack, inboundID, key, target); ln != nil {
+		if ln := listenPortForwardTCP(gstack, inboundID, key, target, onExit); ln != nil {
 			return ln
 		}
 	case udpForward:
@@ -303,7 +309,7 @@ type tcpForwardListener struct {
 // claimed the same port) is logged and returns nil; Reconcile treats a nil
 // result as "not open this round" and retries on every future Reconcile
 // call for as long as the key stays desired.
-func listenPortForwardTCP(gstack *stack.Stack, inboundID int, key portForwardKey, target portForwardTargetFunc) *tcpForwardListener {
+func listenPortForwardTCP(gstack *stack.Stack, inboundID int, key portForwardKey, target portForwardTargetFunc, onExit func(portForwardListener)) *tcpForwardListener {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort(wildcardBindHost, strconv.Itoa(key.port)))
 	if err != nil {
 		logger.Warningf("amneziawgnet: port-forward: inbound %d peer %q: listen tcp :%d: %v", inboundID, key.email, key.port, err)
@@ -311,11 +317,11 @@ func listenPortForwardTCP(gstack *stack.Stack, inboundID int, key portForwardKey
 	}
 	l := &tcpForwardListener{ln: ln, closing: make(chan struct{})}
 	logger.Infof("amneziawgnet: port-forward: inbound %d peer %q: listening tcp :%d", inboundID, key.email, key.port)
-	go l.acceptLoop(gstack, inboundID, key, target)
+	go l.acceptLoop(gstack, inboundID, key, target, onExit)
 	return l
 }
 
-func (l *tcpForwardListener) acceptLoop(gstack *stack.Stack, inboundID int, key portForwardKey, target portForwardTargetFunc) {
+func (l *tcpForwardListener) acceptLoop(gstack *stack.Stack, inboundID int, key portForwardKey, target portForwardTargetFunc, onExit func(portForwardListener)) {
 	for {
 		conn, err := l.ln.Accept()
 		if err != nil {
@@ -325,6 +331,10 @@ func (l *tcpForwardListener) acceptLoop(gstack *stack.Stack, inboundID int, key 
 			default:
 			}
 			logger.Warningf("amneziawgnet: port-forward: inbound %d peer %q: accept tcp :%d: %v", inboundID, key.email, key.port, err)
+			if onExit != nil {
+				onExit(l)
+			}
+			_ = l.ln.Close()
 			return
 		}
 		go relayTCPForward(gstack, conn, inboundID, key, target)

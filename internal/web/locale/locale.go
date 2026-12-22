@@ -2,6 +2,7 @@ package locale
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 	"strings"
 	"sync"
@@ -16,9 +17,13 @@ import (
 
 var (
 	i18nBundle   *i18n.Bundle
+	bundleTags   []language.Tag
+	langMatcher  language.Matcher
 	LocalizerWeb *i18n.Localizer
 	LocalizerBot *i18n.Localizer
 	localizerMu  sync.RWMutex
+	bundleOnce   sync.Once
+	bundleErr    error
 )
 
 type I18nType string
@@ -33,21 +38,34 @@ type SettingService interface {
 }
 
 func InitLocalizer(i18nFS embed.FS, settingService SettingService) error {
-	// set default bundle to english
-	i18nBundle = i18n.NewBundle(language.MustParse("en-US"))
-	i18nBundle.RegisterUnmarshalFunc("toml", toml.Unmarshal)
+	bundleOnce.Do(func() {
+		bundle := i18n.NewBundle(language.MustParse("en-US"))
+		bundle.RegisterUnmarshalFunc("toml", toml.Unmarshal)
 
-	// parse files
-	if err := parseTranslationFiles(i18nFS, i18nBundle); err != nil {
-		return err
+		if err := parseTranslationFiles(i18nFS, bundle); err != nil {
+			bundleErr = err
+			return
+		}
+		tags := bundle.LanguageTags()
+		if len(tags) == 0 {
+			tags = []language.Tag{language.MustParse("en-US")}
+		}
+		localizerMu.Lock()
+		i18nBundle = bundle
+		bundleTags = tags
+		langMatcher = language.NewMatcher(tags)
+		localizerMu.Unlock()
+	})
+	if bundleErr != nil {
+		return bundleErr
 	}
 
 	// setup bot locale
-	if err := initTGBotLocalizer(settingService); err != nil {
-		return err
-	}
+	return RefreshBotLocalizer(settingService)
+}
 
-	return nil
+func RefreshBotLocalizer(settingService SettingService) error {
+	return initTGBotLocalizer(settingService)
 }
 
 func createTemplateData(params []string, seperator ...string) map[string]interface{} {
@@ -80,11 +98,71 @@ func localizeWith(localizer *i18n.Localizer, key string, params ...string) strin
 		TemplateData: templateData,
 	})
 	if err != nil {
+		var notFound *i18n.MessageNotFoundErr
+		if msg != "" && errors.As(err, &notFound) {
+			logger.Warningf("Missing translation fallback used for key %s: %v", key, err)
+			return msg
+		}
 		logger.Errorf("Failed to localize message: %v", err)
 		return ""
 	}
 
 	return msg
+}
+
+func I18nWithLocalizer(localizer *i18n.Localizer, key string, params ...string) string {
+	return localizeWith(localizer, key, params...)
+}
+
+func LoadedLocaleTags() []string {
+	localizerMu.RLock()
+	tags := make([]string, len(bundleTags))
+	for i, t := range bundleTags {
+		tags[i] = t.String()
+	}
+	localizerMu.RUnlock()
+	return tags
+}
+
+func NewLocalizerForTag(tag string) *i18n.Localizer {
+	localizerMu.RLock()
+	bundle := i18nBundle
+	localizerMu.RUnlock()
+	if bundle == nil {
+		return nil
+	}
+	return i18n.NewLocalizer(bundle, tag)
+}
+
+func MatchRequestLocaleTag(c *gin.Context) string {
+	localizerMu.RLock()
+	matcher := langMatcher
+	tags := bundleTags
+	localizerMu.RUnlock()
+	if matcher == nil || len(tags) == 0 {
+		return "en-US"
+	}
+	var preferred []language.Tag
+	if cookie, err := c.Request.Cookie("lang"); err == nil {
+		if val := strings.TrimSpace(cookie.Value); val != "" {
+			if t, pErr := language.Parse(val); pErr == nil {
+				preferred = append(preferred, t)
+			}
+		}
+	}
+	if accept := c.GetHeader("Accept-Language"); accept != "" {
+		if parsed, _, err := language.ParseAcceptLanguage(accept); err == nil {
+			preferred = append(preferred, parsed...)
+		}
+	}
+	if len(preferred) == 0 {
+		return tags[0].String()
+	}
+	_, idx, _ := matcher.Match(preferred...)
+	if idx >= 0 && idx < len(tags) {
+		return tags[idx].String()
+	}
+	return tags[0].String()
 }
 
 func I18n(i18nType I18nType, key string, params ...string) string {
@@ -112,7 +190,14 @@ func initTGBotLocalizer(settingService SettingService) error {
 		return err
 	}
 
-	localizer := i18n.NewLocalizer(i18nBundle, botLang)
+	localizerMu.RLock()
+	bundle := i18nBundle
+	localizerMu.RUnlock()
+	if bundle == nil {
+		return errors.New("i18n bundle not initialized")
+	}
+
+	localizer := i18n.NewLocalizer(bundle, botLang)
 	localizerMu.Lock()
 	LocalizerBot = localizer
 	localizerMu.Unlock()
@@ -121,18 +206,24 @@ func initTGBotLocalizer(settingService SettingService) error {
 
 func LocalizerMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var lang string
-
+		cookieLang := ""
 		if cookie, err := c.Request.Cookie("lang"); err == nil {
-			lang = cookie.Value
-		} else {
-			lang = c.GetHeader("Accept-Language")
+			cookieLang = strings.TrimSpace(cookie.Value)
 		}
+		acceptLang := c.GetHeader("Accept-Language")
 
-		reqLocalizer := i18n.NewLocalizer(i18nBundle, lang)
-		localizerMu.Lock()
-		LocalizerWeb = reqLocalizer
-		localizerMu.Unlock()
+		localizerMu.RLock()
+		bundle := i18nBundle
+		localizerMu.RUnlock()
+
+		var reqLocalizer *i18n.Localizer
+		if bundle != nil {
+			if cookieLang != "" {
+				reqLocalizer = i18n.NewLocalizer(bundle, cookieLang, acceptLang)
+			} else {
+				reqLocalizer = i18n.NewLocalizer(bundle, acceptLang)
+			}
+		}
 
 		i18nFunc := func(i18nType I18nType, key string, params ...string) string {
 			if i18nType == Web {
@@ -142,6 +233,7 @@ func LocalizerMiddleware() gin.HandlerFunc {
 		}
 
 		c.Set("localizer", reqLocalizer)
+		c.Set("locale_tag", MatchRequestLocaleTag(c))
 		c.Set("I18n", i18nFunc)
 		c.Next()
 	}

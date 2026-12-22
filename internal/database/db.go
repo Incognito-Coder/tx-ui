@@ -8,7 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -172,7 +172,7 @@ func InitDB(dbPath string) error {
 		sqlDB.SetMaxIdleConns(10)
 		sqlDB.SetConnMaxLifetime(time.Hour)
 	} else {
-		dir := path.Dir(dbPath)
+		dir := filepath.Dir(dbPath)
 		err := os.MkdirAll(dir, fs.ModePerm)
 		if err != nil {
 			return err

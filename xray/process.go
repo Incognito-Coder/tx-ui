@@ -244,6 +244,8 @@ func NewProcessFromConfigFile(configPath string) *Process {
 }
 
 type process struct {
+	mu sync.RWMutex
+
 	cmd *exec.Cmd
 
 	version string
@@ -287,23 +289,34 @@ func (p *process) IsRunning() bool {
 	if p.isStopping.Load() {
 		return false
 	}
-	if p.cmd == nil || p.cmd.Process == nil {
+	p.mu.RLock()
+	cmd := p.cmd
+	done := p.doneChan
+	p.mu.RUnlock()
+	if cmd == nil || cmd.Process == nil || done == nil {
 		return false
 	}
-	if p.cmd.ProcessState == nil {
+	select {
+	case <-done:
+		return false
+	default:
 		return true
 	}
-	return false
 }
 
 func (p *process) GetErr() error {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return p.exitErr
 }
 
 func (p *process) GetResult() string {
 	lastLine := p.logWriter.LastLine()
-	if len(lastLine) == 0 && p.exitErr != nil {
-		return p.exitErr.Error()
+	p.mu.RLock()
+	exitErr := p.exitErr
+	p.mu.RUnlock()
+	if len(lastLine) == 0 && exitErr != nil {
+		return exitErr.Error()
 	}
 	return lastLine
 }
@@ -317,6 +330,11 @@ func (p *Process) GetRecentLogs(limit int) []string {
 }
 
 func (p *process) GetVersion() string {
+	if p == nil {
+		return "Unknown"
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return p.version
 }
 
@@ -331,6 +349,8 @@ func (p *Process) GetAPIPort() int {
 	if p == nil || p.process == nil {
 		return 0
 	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return p.apiPort
 }
 
@@ -338,6 +358,8 @@ func (p *Process) GetConfig() *Config {
 	if p == nil || p.process == nil {
 		return nil
 	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return p.config
 }
 
@@ -345,20 +367,36 @@ func (p *Process) GetOnlineClients() []string {
 	if p == nil || p.process == nil {
 		return nil
 	}
-	return p.onlineClients
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if len(p.onlineClients) == 0 {
+		return nil
+	}
+	out := make([]string, len(p.onlineClients))
+	copy(out, p.onlineClients)
+	return out
 }
 
 func (p *Process) SetOnlineClients(users []string) {
 	if p == nil || p.process == nil {
 		return
 	}
-	p.onlineClients = users
+	p.mu.Lock()
+	if len(users) == 0 {
+		p.onlineClients = nil
+	} else {
+		p.onlineClients = make([]string, len(users))
+		copy(p.onlineClients, users)
+	}
+	p.mu.Unlock()
 }
 
 func (p *Process) GetUptime() uint64 {
 	if p == nil || p.process == nil {
 		return 0
 	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	return uint64(time.Since(p.startTime).Seconds())
 }
 
@@ -391,7 +429,9 @@ func (p *process) refreshVersion() {
 			versionCachePath == binPath &&
 			versionCacheSize == info.Size() &&
 			versionCacheModTime == info.ModTime().UnixNano() {
+			p.mu.Lock()
 			p.version = versionCacheVal
+			p.mu.Unlock()
 			versionCacheMu.RUnlock()
 			return
 		}
@@ -401,16 +441,22 @@ func (p *process) refreshVersion() {
 	cmd := exec.Command(binPath, "-version")
 	data, err := cmd.Output()
 	if err != nil {
+		p.mu.Lock()
 		p.version = "Unknown"
+		p.mu.Unlock()
 		return
 	}
 	datas := bytes.Split(data, []byte(" "))
 	if len(datas) <= 1 {
+		p.mu.Lock()
 		p.version = "Unknown"
+		p.mu.Unlock()
 		return
 	}
 	ver := string(datas[1])
+	p.mu.Lock()
 	p.version = ver
+	p.mu.Unlock()
 	if statErr == nil {
 		versionCacheMu.Lock()
 		versionCachePath = binPath
@@ -433,12 +479,16 @@ func (p *process) Start() (err error) {
 				errStr := strings.ToLower(err.Error())
 				if strings.Contains(errStr, "exit status 1") {
 					// Suppress noisy log on graceful stop
+					p.mu.Lock()
 					p.exitErr = err
+					p.mu.Unlock()
 					return
 				}
 			}
 			logger.Error("Failure in running xray-core process: ", err)
+			p.mu.Lock()
 			p.exitErr = err
+			p.mu.Unlock()
 		}
 	}()
 
@@ -454,7 +504,9 @@ func (p *process) Start() (err error) {
 
 	isMainInstance := (p.configPath == "" || p.configPath == GetConfigPath())
 
+	p.mu.RLock()
 	fromFile := p.config == nil
+	p.mu.RUnlock()
 	var data []byte
 	if !fromFile {
 		if normalized, changed, normErr := NormalizeOutboundsJSON(p.config.OutboundConfigs); normErr == nil && changed {
@@ -470,16 +522,19 @@ func (p *process) Start() (err error) {
 			return common.NewErrorf("Failed to read configuration file: %v", err)
 		}
 		cfg := &Config{}
-		if uErr := json.Unmarshal(data, cfg); uErr == nil {
-			if normalized, changed, normErr := NormalizeOutboundsJSON(cfg.OutboundConfigs); normErr == nil && changed {
-				cfg.OutboundConfigs = normalized
-				if reencoded, mErr := json.MarshalIndent(cfg, "", "  "); mErr == nil {
-					data = reencoded
-					_ = os.WriteFile(configPath, data, fs.ModePerm)
-				}
-			}
-			p.config = cfg
+		if uErr := json.Unmarshal(data, cfg); uErr != nil {
+			return common.NewErrorf("Failed to parse configuration file: %v", uErr)
 		}
+		if normalized, changed, normErr := NormalizeOutboundsJSON(cfg.OutboundConfigs); normErr == nil && changed {
+			cfg.OutboundConfigs = normalized
+			if reencoded, mErr := json.MarshalIndent(cfg, "", "  "); mErr == nil {
+				data = reencoded
+				_ = os.WriteFile(configPath, data, fs.ModePerm)
+			}
+		}
+		p.mu.Lock()
+		p.config = cfg
+		p.mu.Unlock()
 	}
 
 	// Pre-flight test new config before applying for main and remote node instances
@@ -524,13 +579,24 @@ func (p *process) Start() (err error) {
 	p.refreshAPIPort()
 
 	cmd := exec.Command(GetBinaryPath(), "-c", configPath)
+	doneChan := make(chan struct{})
+	p.isStopping.Store(false)
+	p.mu.Lock()
 	p.cmd = cmd
+	p.exitErr = nil
+	p.startTime = time.Now()
+	p.doneChan = doneChan
+	p.doneOnce = sync.Once{}
+	p.mu.Unlock()
 
 	cmd.Stdout = p.logWriter
 	cmd.Stderr = p.logWriter
 
 	err = cmd.Start()
 	if err != nil {
+		p.mu.Lock()
+		p.cmd = nil
+		p.mu.Unlock()
 		if isMainInstance {
 			_ = SaveLastFailedConfig(data)
 		}
@@ -543,11 +609,13 @@ func (p *process) Start() (err error) {
 		if waitErr != nil {
 			if !(runtime.GOOS == "windows" && strings.Contains(strings.ToLower(waitErr.Error()), "exit status 1")) {
 				logger.Error("Failure in running xray-core:", waitErr)
+				p.mu.Lock()
 				p.exitErr = waitErr
+				p.mu.Unlock()
 			}
 		}
 		p.doneOnce.Do(func() {
-			close(p.doneChan)
+			close(doneChan)
 		})
 		exitChan <- waitErr
 	}()
@@ -589,6 +657,7 @@ func (p *process) Start() (err error) {
 					lastLog := p.GetResult()
 					return common.NewErrorf("Xray core exited with error: %v (last log: %s)", waitErr, lastLog)
 				}
+				return common.NewErrorf("Xray core exited prematurely with code 0")
 			default:
 				logger.Warningf("Xray core started, but API port %d did not respond within 3 seconds", p.apiPort)
 			}
@@ -608,6 +677,7 @@ func (p *process) Start() (err error) {
 				lastLog := p.GetResult()
 				return common.NewErrorf("Xray core exited with error: %v (last log: %s)", waitErr, lastLog)
 			}
+			return common.NewErrorf("Xray core exited prematurely with code 0")
 		case <-time.After(400 * time.Millisecond):
 			if isMainInstance {
 				_ = BackupLastWorkingConfig()
@@ -626,27 +696,35 @@ func (p *process) Stop() error {
 	}
 	p.isStopping.Store(true)
 
+	p.mu.RLock()
+	cmd := p.cmd
+	doneChan := p.doneChan
+	p.mu.RUnlock()
+
 	if p.deleteOnStop && p.configPath != "" && p.configPath != GetConfigPath() {
 		if _, err := os.Stat(p.configPath); err == nil {
 			_ = os.Remove(p.configPath)
 		}
 	}
+	if cmd == nil || cmd.Process == nil {
+		return errors.New("xray is not running")
+	}
 	var err error
 	if runtime.GOOS == "windows" {
-		err = p.cmd.Process.Kill()
+		err = cmd.Process.Kill()
 	} else {
-		err = p.cmd.Process.Signal(syscall.SIGTERM)
+		err = cmd.Process.Signal(syscall.SIGTERM)
 	}
 
 	// Wait for process to exit to ensure sockets and ports are fully released
-	if p.doneChan != nil {
+	if doneChan != nil {
 		select {
-		case <-p.doneChan:
+		case <-doneChan:
 		case <-time.After(3 * time.Second):
 			logger.Warning("Xray core did not terminate within 3 seconds; sending SIGKILL")
-			_ = p.cmd.Process.Kill()
+			_ = cmd.Process.Kill()
 			select {
-			case <-p.doneChan:
+			case <-doneChan:
 			case <-time.After(1 * time.Second):
 			}
 		}

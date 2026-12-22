@@ -423,6 +423,7 @@ func (m *Manager) StopAll() {
 func (m *Manager) CollectTraffic() ([]Traffic, []string) {
 	type snap struct {
 		id       int
+		proc     *Process
 		apiPort  int
 		apiToken string
 		tag      string
@@ -436,7 +437,7 @@ func (m *Manager) CollectTraffic() ([]Traffic, []string) {
 		}
 		lastCopy := make(map[string]clientCounters, len(cur.last))
 		maps.Copy(lastCopy, cur.last)
-		snaps = append(snaps, snap{id: id, apiPort: cur.apiPort, apiToken: cur.apiToken, tag: cur.tag, last: lastCopy})
+		snaps = append(snaps, snap{id: id, proc: cur.proc, apiPort: cur.apiPort, apiToken: cur.apiToken, tag: cur.tag, last: lastCopy})
 	}
 	m.mu.Unlock()
 
@@ -473,7 +474,7 @@ func (m *Manager) CollectTraffic() ([]Traffic, []string) {
 		}
 
 		m.mu.Lock()
-		if cur, ok := m.procs[s.id]; ok {
+		if cur, ok := m.procs[s.id]; ok && cur.proc == s.proc {
 			cur.last = newLast
 		}
 		m.mu.Unlock()

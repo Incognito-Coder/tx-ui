@@ -7,6 +7,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"x-ui/internal/logger"
@@ -36,6 +37,7 @@ var (
 )
 
 type XrayAPI struct {
+	mu                   sync.Mutex
 	HandlerServiceClient *command.HandlerServiceClient
 	StatsServiceClient   *statsService.StatsServiceClient
 	grpcClient           *grpc.ClientConn
@@ -53,25 +55,36 @@ func (x *XrayAPI) Init(apiPort int) error {
 		return fmt.Errorf("failed to connect to Xray API: %w", err)
 	}
 
-	x.grpcClient = conn
-	x.isConnected = true
-
 	hsClient := command.NewHandlerServiceClient(conn)
 	ssClient := statsService.NewStatsServiceClient(conn)
 
+	x.mu.Lock()
+	oldConn := x.grpcClient
+	x.grpcClient = conn
+	x.isConnected = true
 	x.HandlerServiceClient = &hsClient
 	x.StatsServiceClient = &ssClient
+	x.mu.Unlock()
+
+	if oldConn != nil {
+		_ = oldConn.Close()
+	}
 
 	return nil
 }
 
 func (x *XrayAPI) Close() {
-	if x.grpcClient != nil {
-		x.grpcClient.Close()
-	}
+	x.mu.Lock()
+	conn := x.grpcClient
+	x.grpcClient = nil
 	x.HandlerServiceClient = nil
 	x.StatsServiceClient = nil
 	x.isConnected = false
+	x.mu.Unlock()
+
+	if conn != nil {
+		_ = conn.Close()
+	}
 }
 
 func safeGetString(m map[string]interface{}, key string) string {
@@ -120,10 +133,13 @@ func safeGetStringSlice(m map[string]interface{}, key string) []string {
 }
 
 func (x *XrayAPI) AddInbound(inbound []byte) error {
-	if x.HandlerServiceClient == nil {
+	x.mu.Lock()
+	hs := x.HandlerServiceClient
+	x.mu.Unlock()
+	if hs == nil {
 		return common.NewError("xray api is not initialized")
 	}
-	client := *x.HandlerServiceClient
+	client := *hs
 
 	conf := new(conf.InboundDetourConfig)
 	err := json.Unmarshal(inbound, conf)
@@ -147,10 +163,13 @@ func (x *XrayAPI) AddInbound(inbound []byte) error {
 }
 
 func (x *XrayAPI) DelInbound(tag string) error {
-	if x.HandlerServiceClient == nil {
+	x.mu.Lock()
+	hs := x.HandlerServiceClient
+	x.mu.Unlock()
+	if hs == nil {
 		return common.NewError("xray api is not initialized")
 	}
-	client := *x.HandlerServiceClient
+	client := *hs
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -162,7 +181,10 @@ func (x *XrayAPI) DelInbound(tag string) error {
 }
 
 func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]interface{}) error {
-	if x.HandlerServiceClient == nil {
+	x.mu.Lock()
+	hs := x.HandlerServiceClient
+	x.mu.Unlock()
+	if hs == nil {
 		return common.NewError("xray api is not initialized")
 	}
 
@@ -256,7 +278,10 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]in
 		if psk == "" {
 			psk = safeGetString(user, "psk")
 		}
-		pskHex, _ := wgutil.KeyToHex(psk)
+		pskHex, pskErr := wgutil.KeyToHex(psk)
+		if psk != "" && pskErr != nil {
+			return common.NewError("wireguard: invalid pre-shared key: ", pskErr)
+		}
 		allowedIPs := safeGetStringSlice(user, "allowedIPs")
 		for i, aip := range allowedIPs {
 			aip = strings.TrimSpace(aip)
@@ -279,10 +304,16 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]in
 			KeepAlive:    keepAlive,
 		})
 	default:
-		return nil
+		return common.NewErrorf("unsupported protocol for dynamic add user: %s", Protocol)
 	}
 
-	client := *x.HandlerServiceClient
+	x.mu.Lock()
+	hs = x.HandlerServiceClient
+	x.mu.Unlock()
+	if hs == nil {
+		return common.NewError("xray api is not initialized")
+	}
+	client := *hs
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -300,9 +331,13 @@ func (x *XrayAPI) AddUser(Protocol string, inboundTag string, user map[string]in
 }
 
 func (x *XrayAPI) RemoveUser(inboundTag, email string) error {
-	if x.HandlerServiceClient == nil {
+	x.mu.Lock()
+	hs := x.HandlerServiceClient
+	x.mu.Unlock()
+	if hs == nil {
 		return common.NewError("xray api is not initialized")
 	}
+	client := *hs
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -313,7 +348,7 @@ func (x *XrayAPI) RemoveUser(inboundTag, email string) error {
 		Operation: serial.ToTypedMessage(op),
 	}
 
-	_, err := (*x.HandlerServiceClient).AlterInbound(ctx, req)
+	_, err := client.AlterInbound(ctx, req)
 	if err != nil {
 		return fmt.Errorf("failed to remove user: %w", err)
 	}
@@ -322,7 +357,11 @@ func (x *XrayAPI) RemoveUser(inboundTag, email string) error {
 }
 
 func (x *XrayAPI) GetTraffic(reset bool) ([]*Traffic, []*ClientTraffic, error) {
-	if x.grpcClient == nil {
+	x.mu.Lock()
+	ss := x.StatsServiceClient
+	conn := x.grpcClient
+	x.mu.Unlock()
+	if conn == nil || ss == nil {
 		return nil, nil, common.NewError("xray api is not initialized")
 	}
 

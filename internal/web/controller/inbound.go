@@ -69,6 +69,7 @@ func (a *InboundController) grantInboundAccess(c *gin.Context, user *model.User,
 	}
 	database.GetDB().Model(&model.User{}).Where("id = ?", user.Id).Update("allowed_inbounds", user.AllowedInbounds)
 	session.SetLoginUser(c, user)
+	_ = session.Save(c)
 }
 
 func (a *InboundController) canAccessEmail(user *model.User, email string) bool {
@@ -104,7 +105,7 @@ func (a *InboundController) getInbounds(c *gin.Context) {
 	var inbounds []*model.Inbound
 	var err error
 
-	if user.IsAdmin() || user.Role == "viewer" || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
+	if user.IsAdmin() || user.AllowedInbounds == "*" || user.AllowedInbounds == "" {
 		inbounds, err = a.inboundService.GetAllInbounds()
 	} else {
 		all, e := a.inboundService.GetAllInbounds()
@@ -210,6 +211,7 @@ func (a *InboundController) addInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.create"), err)
 		return
 	}
+	inbound.Id = 0
 	inbound.UserId = user.Id
 	if inbound.Listen == "" || inbound.Listen == "0.0.0.0" || inbound.Listen == "::" || inbound.Listen == "::0" {
 		inbound.Tag = fmt.Sprintf("inbound-%v", inbound.Port)
@@ -265,6 +267,7 @@ func (a *InboundController) updateInbound(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
+	inbound.Id = id
 	needRestart := true
 	inbound, needRestart, err = a.inboundService.UpdateInbound(inbound)
 	jsonMsgObj(c, I18nWeb(c, "pages.inbounds.update"), inbound, err)
@@ -406,12 +409,64 @@ func (a *InboundController) resetClientTraffic(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	if requireUserPermission(c, func(u *model.User) bool {
-		return u.IsAdmin() || (u.Role != "viewer" && u.CanResetTraffic && u.CanAccessInbound(id))
-	}, "Permission denied: traffic reset not allowed") == nil {
+	user := requireUserPermission(c, func(u *model.User) bool {
+		if u.IsAdmin() {
+			return true
+		}
+		if u.Role == "viewer" || !u.CanResetTraffic {
+			return false
+		}
+		return id <= 0 || u.CanAccessInbound(id)
+	}, "Permission denied: traffic reset not allowed")
+	if user == nil {
 		return
 	}
 	email := c.Param("email")
+	scopedStaff := !user.IsAdmin() && user.AllowedInbounds != "*" && user.AllowedInbounds != ""
+
+	db := database.GetDB()
+	var nc model.NodeClient
+	if err := db.Where("LOWER(email) = LOWER(?)", email).First(&nc).Error; err == nil && nc.Id > 0 {
+		var linkedIds []int
+		_ = db.Table("node_client_links").Where("node_client_id = ?", nc.Id).Pluck("inbound_id", &linkedIds).Error
+		if id > 0 {
+			belongs := false
+			for _, ibId := range linkedIds {
+				if ibId == id {
+					belongs = true
+					break
+				}
+			}
+			if !belongs {
+				pureJsonMsg(c, http.StatusNotFound, false, "Client does not belong to this inbound")
+				return
+			}
+		}
+		if scopedStaff {
+			if len(linkedIds) == 0 {
+				pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
+				return
+			}
+			for _, ibId := range linkedIds {
+				if !user.CanAccessInbound(ibId) {
+					pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
+					return
+				}
+			}
+		}
+	} else if id > 0 {
+		var matchCount int64
+		_ = db.Table("client_traffics").
+			Where("inbound_id = ? AND LOWER(email) = LOWER(?)", id, email).
+			Count(&matchCount).Error
+		if matchCount == 0 {
+			pureJsonMsg(c, http.StatusNotFound, false, "Client does not belong to this inbound")
+			return
+		}
+	} else if scopedStaff && !a.canAccessEmail(user, email) {
+		pureJsonMsg(c, http.StatusForbidden, false, "Access denied to this client")
+		return
+	}
 
 	needRestart, err := a.inboundService.ResetClientTraffic(id, email)
 	if err != nil {
@@ -515,7 +570,12 @@ func (a *InboundController) delDepletedClients(c *gin.Context) {
 		jsonMsg(c, I18nWeb(c, "pages.inbounds.update"), err)
 		return
 	}
-	if requireStaffWrite(c, "clients:delete", id, "Permission denied to delete depleted clients") == nil {
+	user := requireStaffWrite(c, "clients:delete", id, "Permission denied to delete depleted clients")
+	if user == nil {
+		return
+	}
+	if id <= 0 && !user.IsAdmin() {
+		pureJsonMsg(c, http.StatusForbidden, false, "Permission denied to delete depleted clients across all inbounds")
 		return
 	}
 	err = a.inboundService.DelDepletedClients(id)
@@ -654,21 +714,27 @@ func (a *InboundController) reorderInbounds(c *gin.Context) {
 		Ids []int `json:"ids"`
 	}
 
-	// Try JSON bind first
-	if err := c.ShouldBindJSON(&body); err != nil {
-		// Fallback: read raw body and attempt to parse url-encoded or plain JSON
-		raw, _ := c.GetRawData()
+	raw, err := c.GetRawData()
+	if err == nil {
 		rawStr := strings.TrimSpace(string(raw))
-		// Try url-encoded parsing (ids=1&ids=2 or ids=1,2)
-		if strings.Contains(rawStr, "=") {
-			vals, err := url.ParseQuery(rawStr)
-			if err == nil {
-				var ids []int
-				if arr, ok := vals["ids"]; ok && len(arr) > 0 {
-					for _, entry := range arr {
-						// entry could be "1" or "1,2,3"
-						parts := strings.Split(entry, ",")
-						for _, p := range parts {
+		if rawStr != "" {
+			if jsonErr := json.Unmarshal(raw, &body); jsonErr != nil && strings.Contains(rawStr, "=") {
+				if vals, parseErr := url.ParseQuery(rawStr); parseErr == nil {
+					var ids []int
+					if arr, ok := vals["ids"]; ok && len(arr) > 0 {
+						for _, entry := range arr {
+							for _, p := range strings.Split(entry, ",") {
+								p = strings.TrimSpace(p)
+								if p == "" {
+									continue
+								}
+								if n, perr := strconv.Atoi(p); perr == nil {
+									ids = append(ids, n)
+								}
+							}
+						}
+					} else if s := vals.Get("ids"); s != "" {
+						for _, p := range strings.Split(s, ",") {
 							p = strings.TrimSpace(p)
 							if p == "" {
 								continue
@@ -678,23 +744,9 @@ func (a *InboundController) reorderInbounds(c *gin.Context) {
 							}
 						}
 					}
-				} else if s := vals.Get("ids"); s != "" {
-					parts := strings.Split(s, ",")
-					for _, p := range parts {
-						p = strings.TrimSpace(p)
-						if p == "" {
-							continue
-						}
-						if n, perr := strconv.Atoi(p); perr == nil {
-							ids = append(ids, n)
-						}
-					}
+					body.Ids = ids
 				}
-				body.Ids = ids
 			}
-		} else {
-			// Try parsing as JSON (in case GetRawData consumed earlier ShouldBindJSON)
-			_ = json.Unmarshal(raw, &body)
 		}
 	}
 	// If body still empty, error
