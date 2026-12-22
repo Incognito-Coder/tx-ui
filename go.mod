@@ -21,7 +21,7 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/spf13/cobra v1.10.2
 	github.com/tcnksm/go-latest v0.0.0-20170313132115-e3007ae9052e
-	github.com/valyala/fasthttp v1.82.0
+	github.com/valyala/fasthttp v1.83.0
 	github.com/xtls/xray-core v1.260327.1-0.20261222153708-cb0b20ee851d
 	go.uber.org/atomic v1.12.0
 	golang.org/x/crypto v0.61.0
