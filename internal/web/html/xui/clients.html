@@ -2128,7 +2128,7 @@
                             <div class="device-bento-val">
                                 <template v-if="detailModal.client.lastSubTime > 0">
                                     <span style="font-size: 11px;">[[ DateUtil.formatMillis(detailModal.client.lastSubTime) ]]</span>
-                                    <a-tag v-if="detailModal.client.lastSubIP" style="font-size: 10px; height: 18px; line-height: 16px; padding: 0 4px; margin: 0; font-family: monospace;">
+                                    <a-tag v-if="detailModal.client.lastSubIP" style="display: inline-flex; align-items: center; justify-content: center; font-size: 10px; height: 18px; min-height: 18px; line-height: 1; padding: 0 5px; margin: 0; font-family: monospace;">
                                         [[ detailModal.client.lastSubIP ]]
                                     </a-tag>
                                 </template>

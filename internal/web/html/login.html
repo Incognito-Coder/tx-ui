@@ -13,9 +13,12 @@
     }
 
     #login .ant-btn,
-    #login .ant-input {
+    #login .ant-input:not(textarea) {
         height: 50px;
         border-radius: 12px;
+        padding-top: 0;
+        padding-bottom: 0;
+        line-height: normal;
     }
 
     #login .ant-input-group .ant-input {
@@ -38,6 +41,9 @@
 
     .ant-input-affix-wrapper .ant-input-prefix {
         left: 23px;
+        display: inline-flex;
+        align-items: center;
+        line-height: 1;
     }
 
     .ant-input-affix-wrapper .ant-input:not(:first-child) {
