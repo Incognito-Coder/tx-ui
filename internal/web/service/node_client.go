@@ -333,39 +333,16 @@ func (s *NodeClientService) checkEmailUnique(email string, ignoreID int) error {
 	return nil
 }
 
-// checkSubIDUnique verifies that the given SubID does not already exist in the
-// node_clients table (excluding ignoreID > 0).
-func (s *NodeClientService) checkSubIDUnique(subId string, ignoreID int) error {
-	if subId == "" {
-		return nil
-	}
-	db := database.GetDB()
-
-	query := db.Model(model.NodeClient{}).Where("sub_id = ?", subId)
-	if ignoreID > 0 {
-		query = query.Where("id != ?", ignoreID)
-	}
-	var count int64
-	if err := query.Count(&count).Error; err != nil {
-		return err
-	}
-	if count > 0 {
-		return fmt.Errorf("subId already exists: %s", subId)
-	}
-	return nil
-}
-
 // ---------------------------------------------------------------------------
 // CRUD — Create
 // ---------------------------------------------------------------------------
 
-// Create validates uniqueness and persists a new NodeClient record.
+// Create validates email uniqueness and persists a new NodeClient record.
+// Multiple NodeClient rows may share a subId so legacy per-inbound clients can
+// resolve under a single combined subscription URL.
 // Requirements: 1.2, 1.3, 1.4, 1.5
 func (s *NodeClientService) Create(nc *model.NodeClient) error {
 	if err := s.checkEmailUnique(nc.Email, 0); err != nil {
-		return err
-	}
-	if err := s.checkSubIDUnique(nc.SubID, 0); err != nil {
 		return err
 	}
 	nc.Secret = model.EnsureMtprotoSecret(nc.Secret, "")
@@ -399,9 +376,6 @@ func (s *NodeClientService) Create(nc *model.NodeClient) error {
 // Requirements: 8.1, 8.2
 func (s *NodeClientService) Update(nc *model.NodeClient) (bool, error) {
 	if err := s.checkEmailUnique(nc.Email, nc.Id); err != nil {
-		return false, err
-	}
-	if err := s.checkSubIDUnique(nc.SubID, nc.Id); err != nil {
 		return false, err
 	}
 	nc.Secret = model.EnsureMtprotoSecret(nc.Secret, "")
@@ -2962,13 +2936,10 @@ func (s *NodeClientService) BulkCreate(clients []model.NodeClient, inboundIds []
 	}
 	modifiedInbounds := make(map[int]bool)
 
-	// Validate emails and subIDs before opening write transaction
+	// Validate emails before opening write transaction
 	for i := range clients {
 		nc := &clients[i]
 		if err := s.checkEmailUnique(nc.Email, 0); err != nil {
-			return false, err
-		}
-		if err := s.checkSubIDUnique(nc.SubID, 0); err != nil {
 			return false, err
 		}
 	}

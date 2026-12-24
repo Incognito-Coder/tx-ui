@@ -623,7 +623,7 @@ type VLESSSettings struct {
 type NodeClient struct {
 	Id             int    `json:"id"             form:"id"             gorm:"primaryKey;autoIncrement"`
 	Email          string `json:"email"          form:"email"          gorm:"uniqueIndex"`
-	SubID          string `json:"subId"          form:"subId"          gorm:"uniqueIndex"`
+	SubID          string `json:"subId"          form:"subId"          gorm:"index"`
 	UUID           string `json:"uuid"           form:"uuid"           gorm:"column:uuid"` // for vmess/vless
 	Password       string `json:"password"       form:"password"`                          // for trojan
 	SSPassword     string `json:"ssPassword"     form:"ssPassword"`                        // for shadowsocks

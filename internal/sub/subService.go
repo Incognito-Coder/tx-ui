@@ -166,10 +166,21 @@ func (s *SubService) GetSubs(subId string, host string) ([]string, string, []str
 func (s *SubService) prepareSubscriptionTraffic(subId string, clientTraffics []xray.ClientTraffic) xray.ClientTraffic {
 	var traffic xray.ClientTraffic
 	db := database.GetDB()
-	var nodeClient model.NodeClient
-	if db != nil && db.Where("sub_id = ?", subId).First(&nodeClient).Error == nil && nodeClient.Id > 0 {
+	var nodeClients []model.NodeClient
+	if db != nil && db.Where("sub_id = ?", subId).Find(&nodeClients).Error == nil && len(nodeClients) > 0 {
+		ids := make([]int, 0, len(nodeClients))
+		var maxTotal, maxExpiry int64
+		for _, nc := range nodeClients {
+			ids = append(ids, nc.Id)
+			if nc.TotalGB > maxTotal {
+				maxTotal = nc.TotalGB
+			}
+			if nc.ExpiryTime > maxExpiry {
+				maxExpiry = nc.ExpiryTime
+			}
+		}
 		var rows []xray.ClientTraffic
-		db.Where("node_client_id = ?", nodeClient.Id).Find(&rows)
+		db.Where("node_client_id IN ?", ids).Find(&rows)
 		var maxUp, maxDown int64
 		for _, r := range rows {
 			if r.Up+r.Down > maxUp+maxDown {
@@ -179,8 +190,8 @@ func (s *SubService) prepareSubscriptionTraffic(subId string, clientTraffics []x
 		}
 		traffic.Up = maxUp
 		traffic.Down = maxDown
-		traffic.Total = nodeClient.TotalGB
-		traffic.ExpiryTime = nodeClient.ExpiryTime
+		traffic.Total = maxTotal
+		traffic.ExpiryTime = maxExpiry
 		return traffic
 	}
 

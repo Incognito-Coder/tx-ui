@@ -51,7 +51,102 @@ func allModels() []interface{} {
 	}
 }
 
+func dropNodeClientSubIDUniqueIndex(target *gorm.DB) error {
+	if target == nil || !target.Migrator().HasTable(&model.NodeClient{}) {
+		return nil
+	}
+	quoteIdent := func(ident string) string {
+		return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"`
+	}
+
+	switch target.Dialector.Name() {
+	case "postgres":
+		var constraints []string
+		err := target.Raw(`
+			SELECT c.conname
+			FROM pg_constraint c
+			JOIN pg_class t ON t.oid = c.conrelid
+			JOIN pg_namespace n ON n.oid = t.relnamespace
+			JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = c.conkey[1]
+			WHERE n.nspname = current_schema()
+			  AND t.relname = 'node_clients'
+			  AND c.contype = 'u'
+			  AND array_length(c.conkey, 1) = 1
+			  AND a.attname = 'sub_id'
+		`).Scan(&constraints).Error
+		if err != nil {
+			return err
+		}
+		for _, name := range constraints {
+			if err := target.Exec("ALTER TABLE " + quoteIdent("node_clients") + " DROP CONSTRAINT IF EXISTS " + quoteIdent(name)).Error; err != nil {
+				return err
+			}
+		}
+
+		var indexes []string
+		err = target.Raw(`
+			SELECT i.relname
+			FROM pg_index ix
+			JOIN pg_class t ON t.oid = ix.indrelid
+			JOIN pg_class i ON i.oid = ix.indexrelid
+			JOIN pg_namespace n ON n.oid = t.relnamespace
+			JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ix.indkey[0]
+			WHERE n.nspname = current_schema()
+			  AND t.relname = 'node_clients'
+			  AND ix.indisunique
+			  AND NOT ix.indisprimary
+			  AND ix.indnatts = 1
+			  AND a.attname = 'sub_id'
+			  AND NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conindid = ix.indexrelid)
+		`).Scan(&indexes).Error
+		if err != nil {
+			return err
+		}
+		for _, name := range indexes {
+			if err := target.Exec("DROP INDEX IF EXISTS " + quoteIdent(name)).Error; err != nil {
+				return err
+			}
+		}
+	default:
+		type sqliteIndexListRow struct {
+			Seq     int    `gorm:"column:seq"`
+			Name    string `gorm:"column:name"`
+			Unique  int    `gorm:"column:unique"`
+			Origin  string `gorm:"column:origin"`
+			Partial int    `gorm:"column:partial"`
+		}
+		type sqliteIndexInfoRow struct {
+			Seqno int    `gorm:"column:seqno"`
+			Cid   int    `gorm:"column:cid"`
+			Name  string `gorm:"column:name"`
+		}
+		var indexes []sqliteIndexListRow
+		if err := target.Raw("PRAGMA index_list('node_clients')").Scan(&indexes).Error; err != nil {
+			return err
+		}
+		for _, idx := range indexes {
+			if idx.Unique != 1 || idx.Origin != "c" {
+				continue
+			}
+			escaped := strings.ReplaceAll(idx.Name, "'", "''")
+			var cols []sqliteIndexInfoRow
+			if err := target.Raw("PRAGMA index_info('" + escaped + "')").Scan(&cols).Error; err != nil {
+				return err
+			}
+			if len(cols) == 1 && strings.EqualFold(cols[0].Name, "sub_id") {
+				if err := target.Exec("DROP INDEX IF EXISTS " + quoteIdent(idx.Name)).Error; err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func initModels() error {
+	if err := dropNodeClientSubIDUniqueIndex(db); err != nil {
+		log.Printf("Warning: failed to drop legacy unique index on node_clients.sub_id: %v", err)
+	}
 	for _, m := range allModels() {
 		if err := db.AutoMigrate(m); err != nil {
 			log.Printf("Error auto migrating model: %v", err)
