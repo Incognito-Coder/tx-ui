@@ -30,7 +30,7 @@ This document describes the HTTP REST API exposed by **TX-UI**. All endpoints re
 - **Protocol:** HTTP or HTTPS depending on panel configuration.
 - **Content-Type:** `application/json` or `application/x-www-form-urlencoded` for POST requests (unless noted as form-only or multipart upload).
 - **Session Management:** Cookie-based session (`tx-ui` cookie).
-- **Core Requirement:** Xray-core **`v26.12.22`** or later is enforced when validating configs and installing core releases.
+- **Core Requirement:** Xray-core **`v26.12.31`** or later is enforced when validating configs and installing core releases.
 
 ---
 
@@ -321,7 +321,7 @@ Enable or disable a client. Requires `clients:edit` permission and write scope.
 Manage listening ports, protocols, and stream configurations.
 - **Base Route:** `/panel/api/inbounds`
 - **Supported Protocols:** `vless`, `vmess`, `trojan`, `shadowsocks`, `tunnel`, `socks`, `http`, `wireguard`, `tun`, `hysteria`, `masque`, `amneziawg`, `mtproto`.
-- Inbound, stream, and routing JSON configurations are validated against Xray-core **`v26.12.22`** before saving. Supported stream/finalmask extensions include TCP `proxy-protocol`, UDP `turn` (client-only), `xdns` domain `alphabet`, expanded `xmc` options (`protocolVersion`, `paddings`/`noPadding`, `dataChannel`/`paddingChannel`, `yggdrasil`), and Windows TUN `guid`.
+- Inbound, stream, and routing JSON configurations are validated against Xray-core **`v26.12.31`** before saving. Supported stream/finalmask extensions include TCP/UDP `tsudoku` (replacing removed `sudoku`), TCP `proxy-protocol`, UDP `turn` (client-only), `xdns` domain `alphabet`, expanded `xmc` options (`protocolVersion`, `paddings`/`noPadding`, `dataChannel`/`paddingChannel`, `yggdrasil`), XDRIVE `db` (PostgreSQL/MySQL/Redis) with unified `endpoint` and `s3.prefix`, routing `userLevel`, and Windows TUN `guid`.
 
 ### 3.1 List Inbounds
 Retrieve all configured inbounds within the caller's allowed scope.
@@ -559,7 +559,7 @@ Retrieve lightweight node metadata (names, addresses, status) for resolving remo
   "xrayConfigTemplate": "",
   "status": "online",
   "statusMessage": "",
-  "xrayVersion": "26.12.22",
+  "xrayVersion": "26.12.31",
   "version": "1.0.1",
   "up": 0,
   "down": 0,
@@ -595,7 +595,7 @@ Retrieve CPU, memory, disk, network, and uptime metrics. Requires authenticated 
     "mem": { "current": 1073741824, "total": 4294967296 },
     "swap": { "current": 0, "total": 2147483648 },
     "disk": { "current": 10737418240, "total": 53687091200 },
-    "xray": { "state": "running", "errorMsg": "", "version": "v26.12.22" },
+    "xray": { "state": "running", "errorMsg": "", "version": "v26.12.31" },
     "uptime": 86400,
     "loads": [0.15, 0.22, 0.18],
     "tcpCount": 42,
@@ -613,7 +613,7 @@ Retrieve CPU, memory, disk, network, and uptime metrics. Requires authenticated 
 - **`GET /panel/api/server/getXrayVersion`**: List available Xray-core versions (cached 1 minute).
 - **`GET /panel/api/server/getXrayMetrics`**: Get internal Prometheus metrics from Xray.
 - **`GET /panel/api/server/getConfigJson`**: Retrieve the generated running `config.json` (**admin only**).
-- **`POST /panel/api/server/installXray/:version`**: Download and install a specific Xray-core release (`>= v26.12.22`; `canOperateXray` or admin).
+- **`POST /panel/api/server/installXray/:version`**: Download and install a specific Xray-core release (`>= v26.12.31`; `canOperateXray` or admin).
 - **`GET /panel/api/server/getPanelVersions`**: List available TX-UI panel versions (cached 1 minute).
 - **`POST /panel/api/server/installPanel`** / **`POST /panel/api/server/installPanel/:version`**: Update or install a panel version (**admin only**; optional `version` via path, `?version=`, or JSON body `{ "version": "..." }`).
 - **`POST /panel/api/server/setTunnel/:ip/:port/:user/:password`**: Configure and apply an SSH/proxy tunnel (**admin only**).
@@ -696,7 +696,7 @@ Mounted under both **`/panel/setting/*`** and **`/panel/api/setting/*`**.
 - **Base Route:** `/panel/xray` (all endpoints require **admin** role).
 
 - **`POST /panel/xray/`**: Retrieve Xray template configuration and metadata. Returns `obj` as a JSON string containing `xraySetting`, `inboundTags`, `clientReverseTags`, and `outboundTestUrl`.
-- **`POST /panel/xray/update`**: Validate against Xray-core **`v26.12.22`** and save the Xray template configuration. Form fields: `xraySetting` (JSON string), optional `outboundTestUrl`. Legacy `vnext`, `servers`, `mux`, Freedom `finalRules`/`proxyProtocol`/`noises`/`fragment` are normalized automatically before validation.
+- **`POST /panel/xray/update`**: Validate against Xray-core **`v26.12.31`** and save the Xray template configuration. Form fields: `xraySetting` (JSON string), optional `outboundTestUrl`. Legacy `vnext`, `servers`, `mux`, Freedom `finalRules`/`proxyProtocol`/`noises`/`fragment`, and XDRIVE `"Google Drive"`/`remoteFolder`/`s3.{endpoint,bucket,pathStyle}` are normalized automatically before validation.
 - **`GET /panel/xray/getDefaultJsonConfig`**: Retrieve the default Xray JSON configuration template (default blocking outbounds use `freedom` with `firewall` rules rather than deprecated `blackhole`).
 - **`POST /panel/xray/rollback`**: Roll back to the last working configuration.
 - **`GET /panel/xray/getRollbackStatus`**: Retrieve rollback status flag and reason.

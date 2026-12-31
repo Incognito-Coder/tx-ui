@@ -2,6 +2,7 @@ package xray
 
 import (
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -639,6 +640,94 @@ func NormalizeFreedomStrategy(outbound map[string]any) bool {
 		sockopt["domainStrategy"] = strategy
 		changed = true
 	}
+	return changed
+}
+
+// NormalizeXDriveLegacy rewrites legacy XDRIVE v26.12.22 stream settings
+// ("Google Drive" alias, remoteFolder, and s3.{endpoint,bucket,pathStyle}) to
+// the v26.12.31 schema (service "google-drive", unified endpoint, s3.prefix).
+func NormalizeXDriveLegacy(stream map[string]any) bool {
+	if stream == nil {
+		return false
+	}
+	xdriveSettings, ok := stream["xdriveSettings"].(map[string]any)
+	if !ok || xdriveSettings == nil {
+		return false
+	}
+	changed := false
+	service, _ := xdriveSettings["service"].(string)
+	if service == "Google Drive" {
+		xdriveSettings["service"] = "google-drive"
+		service = "google-drive"
+		changed = true
+	}
+
+	remoteFolder, hasRF := xdriveSettings["remoteFolder"].(string)
+	if service == "s3" {
+		s3Map, _ := xdriveSettings["s3"].(map[string]any)
+		if s3Map != nil {
+			oldEndpoint, hasOldEndpoint := s3Map["endpoint"]
+			oldBucket, hasOldBucket := s3Map["bucket"]
+			oldPathStyle, hasOldPathStyle := s3Map["pathStyle"]
+			if hasOldEndpoint || hasOldBucket || hasOldPathStyle {
+				if ep, _ := xdriveSettings["endpoint"].(string); ep == "" {
+					if rawURL, _ := oldEndpoint.(string); strings.TrimSpace(rawURL) != "" {
+						if u, err := url.Parse(strings.TrimSpace(rawURL)); err == nil && u.Host != "" {
+							bucket, _ := oldBucket.(string)
+							bucket = strings.Trim(strings.TrimSpace(bucket), "/")
+							pathStyle := true
+							if ps, ok := oldPathStyle.(bool); ok {
+								pathStyle = ps
+							}
+							if bucket != "" {
+								if pathStyle {
+									basePath := strings.TrimSuffix(u.Path, "/")
+									u.Path = basePath + "/" + bucket
+								} else if !strings.HasPrefix(strings.ToLower(u.Hostname()), strings.ToLower(bucket)+".") {
+									u.Host = bucket + "." + u.Host
+								}
+							}
+							xdriveSettings["endpoint"] = strings.TrimSuffix(u.String(), "/")
+						}
+					}
+				}
+				delete(s3Map, "endpoint")
+				delete(s3Map, "bucket")
+				delete(s3Map, "pathStyle")
+				changed = true
+			}
+		}
+		if hasRF {
+			if strings.TrimSpace(remoteFolder) != "" {
+				if s3Map == nil {
+					s3Map = map[string]any{}
+					xdriveSettings["s3"] = s3Map
+				}
+				if pfx, _ := s3Map["prefix"].(string); strings.TrimSpace(pfx) == "" {
+					s3Map["prefix"] = strings.Trim(strings.TrimSpace(remoteFolder), "/")
+				}
+			}
+			delete(xdriveSettings, "remoteFolder")
+			changed = true
+		}
+		if s3Map != nil && len(s3Map) == 0 {
+			delete(xdriveSettings, "s3")
+			changed = true
+		}
+	} else if hasRF {
+		ep, _ := xdriveSettings["endpoint"].(string)
+		if ep == "" {
+			if strings.TrimSpace(remoteFolder) != "" {
+				xdriveSettings["endpoint"] = remoteFolder
+			}
+			delete(xdriveSettings, "remoteFolder")
+			changed = true
+		} else if ep == remoteFolder {
+			delete(xdriveSettings, "remoteFolder")
+			changed = true
+		}
+	}
+
 	return changed
 }
 

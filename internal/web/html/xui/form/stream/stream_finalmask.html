@@ -26,7 +26,7 @@
                         <a-select-option value="header-custom">Header Custom</a-select-option>
                         <a-select-option value="fragment">Fragment</a-select-option>
                         <a-select-option value="proxy-protocol">PROXY Protocol</a-select-option>
-                        <a-select-option value="sudoku">Sudoku</a-select-option>
+                        <a-select-option value="tsudoku">tSudoku</a-select-option>
                         <a-select-option value="xmc">XMC (Minecraft)</a-select-option>
                         <a-select-option value="filter">{{ i18n "pages.inbounds.stream.finalmask.filter" }}</a-select-option>
                     </a-select>
@@ -47,9 +47,9 @@
                     {{ template "form/proxyProtocolFields" "mask" }}
                 </template>
 
-                <!-- TCP sudoku -->
-                <template v-if="mask.type === 'sudoku'">
-                    {{ template "form/sudokuFields" "mask" }}
+                <!-- TCP tsudoku -->
+                <template v-if="mask.type === 'tsudoku'">
+                    {{ template "form/tsudokuFields" "mask" }}
                 </template>
 
                 <!-- TCP xmc -->
@@ -87,7 +87,7 @@
                         :dropdown-class-name="themeSwitcher.currentTheme">
                         <template v-if="inbound.protocol === Protocols.HYSTERIA">
                             <a-select-option value="salamander">Salamander (Hysteria2)</a-select-option>
-                            <a-select-option value="sudoku">Sudoku</a-select-option>
+                            <a-select-option value="tsudoku">tSudoku</a-select-option>
                             <a-select-option value="noise">Noise</a-select-option>
                             <a-select-option value="header-custom">Header Custom</a-select-option>
                             <a-select-option value="realm">Realm</a-select-option>
@@ -100,14 +100,14 @@
                             <a-select-option value="header-custom">Header Custom</a-select-option>
                             <a-select-option value="noise">Noise</a-select-option>
                             <a-select-option value="salamander">Salamander</a-select-option>
-                            <a-select-option value="sudoku">Sudoku</a-select-option>
+                            <a-select-option value="tsudoku">tSudoku</a-select-option>
                             <a-select-option value="realm">Realm</a-select-option>
                             <a-select-option value="filter">{{ i18n "pages.inbounds.stream.finalmask.filter" }}</a-select-option>
                         </template>
                     </a-select>
                 </a-form-item>
                 <a-form-item label='{{ i18n "password" }}'
-                    v-if="['salamander', 'sudoku'].includes(mask.type)">
+                    v-if="mask.type === 'salamander'">
                     <a-input v-model.trim="mask.settings.password"
                         placeholder='{{ i18n "pages.inbounds.stream.finalmask.obfuscationPassword" }}'></a-input>
                 </a-form-item>
@@ -123,8 +123,8 @@
                 <template v-if="mask.type === 'noise'">
                     {{ template "form/noiseFields" "mask" }}
                 </template>
-                <template v-if="mask.type === 'sudoku'">
-                    {{ template "form/sudokuFields" "mask" }}
+                <template v-if="mask.type === 'tsudoku'">
+                    {{ template "form/tsudokuFields" "mask" }}
                 </template>
                 <template v-if="mask.type === 'xicmp'">
                     {{ template "form/xicmpFields" "mask" }}

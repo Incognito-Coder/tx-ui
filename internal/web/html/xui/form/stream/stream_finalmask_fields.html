@@ -416,25 +416,34 @@
 </a-form-item>
 {{end}}
 
-{{ define "form/sudokuFields" }}
+{{ define "form/tsudokuFields" }}
 <a-form-item label='{{ i18n "password" }}'>
-    <a-input v-model.trim="{{.}}.settings.password"
-        placeholder='{{ i18n "pages.inbounds.stream.finalmask.obfuscationPassword" }}' />
+    <a-input v-model.trim="{{.}}.settings.password" placeholder="UUID (e.g. 00000000-0000-0000-0000-000000000000)">
+        <a-icon slot="addonAfter" type="sync" @click="{{.}}.settings.password = RandomUtil.randomUUID()"
+            style="cursor: pointer;" />
+    </a-input>
 </a-form-item>
-<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.ascii" }}'>
-    <a-input v-model.trim="{{.}}.settings.ascii" placeholder='{{ i18n "pages.inbounds.stream.finalmask.ascii" }}' />
+<a-form-item>
+    <template slot="label">
+        <a-tooltip>
+            <template slot="title">
+                <span>{{ i18n "pages.inbounds.stream.finalmask.paddingRateDesc" }}</span>
+            </template>
+            {{ i18n "pages.inbounds.stream.finalmask.paddingRate" }} <a-icon type="question-circle"></a-icon>
+        </a-tooltip>
+    </template>
+    <a-input-number v-model.number="{{.}}.settings.paddingRate" :min="0" :max="1" :step="0.05" placeholder="0" />
 </a-form-item>
-<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.customTable" }}'>
-    <a-input v-model.trim="{{.}}.settings.customTable" placeholder='{{ i18n "pages.inbounds.stream.finalmask.customTable" }}' />
-</a-form-item>
-<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.customTables" }}'>
-    <a-input v-model.trim="{{.}}.settings.customTables" placeholder='{{ i18n "pages.inbounds.stream.finalmask.customTables" }}' />
-</a-form-item>
-<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.paddingMin" }}'>
-    <a-input-number v-model.number="{{.}}.settings.paddingMin" :min="0" />
-</a-form-item>
-<a-form-item label='{{ i18n "pages.inbounds.stream.finalmask.paddingMax" }}'>
-    <a-input-number v-model.number="{{.}}.settings.paddingMax" :min="0" />
+<a-form-item>
+    <template slot="label">
+        <a-tooltip>
+            <template slot="title">
+                <span>{{ i18n "pages.inbounds.stream.finalmask.lowEntropyDesc" }}</span>
+            </template>
+            {{ i18n "pages.inbounds.stream.finalmask.lowEntropy" }} <a-icon type="question-circle"></a-icon>
+        </a-tooltip>
+    </template>
+    <a-switch v-model="{{.}}.settings.lowEntropy"></a-switch>
 </a-form-item>
 {{end}}
 

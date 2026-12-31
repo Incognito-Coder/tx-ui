@@ -69,6 +69,18 @@
                     <template slot="title">
                         <span>{{ i18n "pages.xray.rules.useComma" }}</span>
                     </template>
+                    {{ i18n "pages.xray.rules.userLevel" }}
+                    <a-icon type="question-circle"></a-icon>
+                </a-tooltip>
+            </template>
+            <a-input placeholder="e.g. 0,8,1-5" v-model.trim="ruleModal.rule.userLevel"></a-input>
+        </a-form-item>
+        <a-form-item>
+            <template slot="label">
+                <a-tooltip>
+                    <template slot="title">
+                        <span>{{ i18n "pages.xray.rules.useComma" }}</span>
+                    </template>
                     {{ i18n "pages.xray.rules.process" }} <a-icon type="question-circle"></a-icon>
                 </a-tooltip>
             </template>
@@ -201,6 +213,7 @@
             localPort: "",
             sourcePort: "",
             vlessRoute: "",
+            userLevel: "",
             network: "",
             sourceIP: "",
             user: "",
@@ -213,7 +226,7 @@
             outboundTag: "",
             balancerTag: "",
         },
-        formKeys: ['type', 'domainMatcher', 'domain', 'domains', 'ip', 'port', 'localIP', 'localPort', 'sourcePort', 'vlessRoute', 'network', 'source', 'sourceIP', 'user', 'process', 'webhook', 'inboundTag', 'protocol', 'attrs', 'outboundTag', 'balancerTag', 'ruleTag'],
+        formKeys: ['type', 'domainMatcher', 'domain', 'domains', 'ip', 'port', 'localIP', 'localPort', 'sourcePort', 'vlessRoute', 'userLevel', 'network', 'source', 'sourceIP', 'user', 'process', 'webhook', 'inboundTag', 'protocol', 'attrs', 'outboundTag', 'balancerTag', 'ruleTag'],
         webhookHeaders: undefined,
         inboundTags: [],
         outboundTags: [],
@@ -247,6 +260,7 @@
                     localPort: rule.localPort ?? "",
                     sourcePort: rule.sourcePort ?? "",
                     vlessRoute: rule.vlessRoute ?? "",
+                    userLevel: rule.userLevel ?? "",
                     network: rule.network ?? "",
                     sourceIP: join(rule.sourceIP ?? rule.source),
                     user: join(rule.user),
@@ -272,6 +286,7 @@
                     localPort: "",
                     sourcePort: "",
                     vlessRoute: "",
+                    userLevel: "",
                     network: "",
                     sourceIP: "",
                     user: "",
@@ -324,6 +339,7 @@
             rule.localPort = value.localPort;
             rule.sourcePort = value.sourcePort;
             rule.vlessRoute = value.vlessRoute;
+            rule.userLevel = value.userLevel;
             rule.network = value.network;
             rule.sourceIP = value.sourceIP.length > 0 ? value.sourceIP.split(',').map(s => s.trim()) : [];
             rule.user = value.user.length > 0 ? value.user.split(',').map(s => s.trim()) : [];

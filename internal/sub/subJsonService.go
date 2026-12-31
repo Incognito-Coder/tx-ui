@@ -237,6 +237,15 @@ func (s *SubJsonService) getConfig(inbound *model.Inbound, client model.Client, 
 				}
 			}
 		}
+		if xd, ok := newStream["xdriveSettings"].(map[string]any); ok && len(xd) > 0 {
+			if raw, err := json.Marshal(xd); err == nil {
+				var clonedXD map[string]any
+				if json.Unmarshal(raw, &clonedXD) == nil {
+					newStream["xdriveSettings"] = clonedXD
+					xray.NormalizeXDriveLegacy(newStream)
+				}
+			}
+		}
 		forceTls, _ := extPrxy["forceTls"].(string)
 		switch forceTls {
 		case "tls":

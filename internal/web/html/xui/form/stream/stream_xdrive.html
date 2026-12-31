@@ -6,12 +6,15 @@
             <a-select-option value="google-drive">Google Drive</a-select-option>
             <a-select-option value="template">template</a-select-option>
             <a-select-option value="s3">s3 (Amazon S3 / S3-Compatible)</a-select-option>
+            <a-select-option value="db">db (PostgreSQL / MySQL / Redis)</a-select-option>
         </a-select>
     </a-form-item>
-    <a-form-item label='{{ i18n "pages.xray.xdrive.remoteFolder" }}'>
-        <a-input placeholder="xray_drive_folder" v-model.trim="inbound.stream.xdrive.remoteFolder"></a-input>
+    <a-form-item label='{{ i18n "pages.xray.xdrive.endpoint" }}'>
+        <a-input
+            :placeholder="inbound.stream.xdrive.service === 's3' ? 'https://s3.example.org/bucket' : (inbound.stream.xdrive.service === 'db' ? 'postgres://host/db/table | mysql://host/db/table | redis://host/0' : 'xray_drive_folder')"
+            v-model.trim="inbound.stream.xdrive.endpoint"></a-input>
     </a-form-item>
-    <a-form-item v-if="inbound.stream.xdrive.service === 'google-drive' || inbound.stream.xdrive.service === 'Google Drive'">
+    <a-form-item v-if="inbound.stream.xdrive.service === 'google-drive'">
         <template slot="label">
             <a-tooltip>
                 <template slot="title">
@@ -24,17 +27,11 @@
         <a-textarea :rows="3" placeholder="ClientID&#10;ClientSecret&#10;RefreshToken" v-model="inbound.stream.xdrive.secrets"></a-textarea>
     </a-form-item>
     <template v-if="inbound.stream.xdrive.service === 's3'">
-        <a-form-item label='{{ i18n "pages.xray.xdrive.s3Endpoint" }}'>
-            <a-input placeholder="https://s3.amazonaws.com" v-model.trim="inbound.stream.xdrive.s3Endpoint"></a-input>
-        </a-form-item>
         <a-form-item label='{{ i18n "pages.xray.xdrive.s3Region" }}'>
             <a-input placeholder="us-east-1" v-model.trim="inbound.stream.xdrive.s3Region"></a-input>
         </a-form-item>
-        <a-form-item label='{{ i18n "pages.xray.xdrive.s3Bucket" }}'>
-            <a-input placeholder="my-bucket" v-model.trim="inbound.stream.xdrive.s3Bucket"></a-input>
-        </a-form-item>
-        <a-form-item label='{{ i18n "pages.xray.xdrive.s3PathStyle" }}'>
-            <a-switch v-model="inbound.stream.xdrive.s3PathStyle"></a-switch>
+        <a-form-item label='{{ i18n "pages.xray.xdrive.s3Prefix" }}'>
+            <a-input placeholder="xdrive" v-model.trim="inbound.stream.xdrive.s3Prefix"></a-input>
         </a-form-item>
         <a-form-item>
             <template slot="label">
@@ -48,6 +45,50 @@
             </template>
             <a-textarea :rows="3" placeholder="AccessKeyID&#10;SecretAccessKey&#10;SessionToken (optional)" v-model="inbound.stream.xdrive.secrets"></a-textarea>
         </a-form-item>
+    </template>
+    <template v-if="inbound.stream.xdrive.service === 'db'">
+        <a-form-item>
+            <template slot="label">
+                <a-tooltip>
+                    <template slot="title">
+                        <span>{{ i18n "pages.xray.xdrive.dbSecretsDesc" }}</span>
+                    </template>
+                    {{ i18n "pages.xray.xdrive.secrets" }}
+                    <a-icon type="question-circle"></a-icon>
+                </a-tooltip>
+            </template>
+            <a-textarea :rows="2"
+                :placeholder="inbound.stream.xdrive.isDbRedis ? 'Password (or Line 1: Username, Line 2: Password)' : 'Username&#10;Password'"
+                v-model="inbound.stream.xdrive.secrets"></a-textarea>
+        </a-form-item>
+        <a-form-item v-if="inbound.stream.xdrive.isDbRedis" label='{{ i18n "pages.xray.xdrive.dbPrefix" }}'>
+            <a-input placeholder="xdrive" v-model.trim="inbound.stream.xdrive.dbPrefix"></a-input>
+        </a-form-item>
+        <template v-else>
+            <a-form-item label='{{ i18n "pages.xray.xdrive.dbAutoCreateTable" }}'>
+                <a-switch v-model="inbound.stream.xdrive.dbAutoCreateTable"></a-switch>
+            </a-form-item>
+            <a-form-item label='{{ i18n "pages.xray.xdrive.dbDeleteBatchSize" }}'>
+                <a-input-number :min="1" :max="64" placeholder="8" v-model.number="inbound.stream.xdrive.dbDeleteBatchSize"></a-input-number>
+            </a-form-item>
+            <a-form-item label='{{ i18n "pages.xray.xdrive.dbDisablePrefetch" }}'>
+                <a-switch v-model="inbound.stream.xdrive.dbDisablePrefetch"></a-switch>
+            </a-form-item>
+            <template v-if="!inbound.stream.xdrive.dbDisablePrefetch">
+                <a-form-item label='{{ i18n "pages.xray.xdrive.dbPrefetchCount" }}'>
+                    <a-input-number :min="1" :max="32" placeholder="8" v-model.number="inbound.stream.xdrive.dbPrefetchCount"></a-input-number>
+                </a-form-item>
+                <a-form-item label='{{ i18n "pages.xray.xdrive.dbPrefetchBytes" }}'>
+                    <a-input-number :min="1" :max="8388608" placeholder="4194304" v-model.number="inbound.stream.xdrive.dbPrefetchBytes"></a-input-number>
+                </a-form-item>
+            </template>
+            <a-form-item label='{{ i18n "pages.xray.xdrive.dbMaxOpenConns" }}'>
+                <a-input-number :min="1" :max="128" placeholder="8" v-model.number="inbound.stream.xdrive.dbMaxOpenConns"></a-input-number>
+            </a-form-item>
+            <a-form-item label='{{ i18n "pages.xray.xdrive.dbMaxIdleConns" }}'>
+                <a-input-number :min="1" :max="128" placeholder="4" v-model.number="inbound.stream.xdrive.dbMaxIdleConns"></a-input-number>
+            </a-form-item>
+        </template>
     </template>
     <a-form-item label='{{ i18n "pages.xray.xdrive.template" }}' v-if="inbound.stream.xdrive.service === 'template'">
         <a-textarea :rows="4" placeholder="{ ... }" v-model="inbound.stream.xdrive.template"></a-textarea>

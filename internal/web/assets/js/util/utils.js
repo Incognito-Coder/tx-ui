@@ -342,7 +342,7 @@ class ObjectUtil {
     }
 
     static isArrEmpty(arr) {
-        return !this.isEmpty(arr) && arr.length === 0;
+        return this.isEmpty(arr) || arr.length === 0;
     }
 
     static copyArr(dest, src) {

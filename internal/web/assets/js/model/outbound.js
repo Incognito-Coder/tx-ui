@@ -587,6 +587,26 @@ class TlsStreamSettings extends CommonClass {
         );
     }
 
+    static fromLinkParams(params, defaultAlpn = [], ...extraPinKeys) {
+        const alpnParam = params.get('alpn');
+        const alpn = alpnParam
+            ? alpnParam.split(',').map(v => v.trim()).filter(Boolean)
+            : [...defaultAlpn];
+        let pinnedPeerCertSha256 = (params.get('pcs') ?? '').trim();
+        for (const key of extraPinKeys) {
+            if (pinnedPeerCertSha256) break;
+            pinnedPeerCertSha256 = (params.get(key) ?? '').trim();
+        }
+        return new TlsStreamSettings(
+            (params.get('sni') ?? '').trim(),
+            alpn,
+            (params.get('fp') ?? '').trim(),
+            (params.get('ech') ?? '').trim(),
+            (params.get('vcn') ?? '').trim(),
+            pinnedPeerCertSha256,
+        );
+    }
+
     toJson() {
         return {
             serverName: this.serverName,
@@ -814,7 +834,7 @@ class MasqueStreamSettings extends CommonClass {
 
 class XDriveStreamSettings extends CommonClass {
     constructor(
-        remoteFolder = '',
+        endpoint = '',
         service = 'local',
         secrets = '',
         segmentBytes = 1048576,
@@ -826,16 +846,22 @@ class XDriveStreamSettings extends CommonClass {
         eagerWindowMs = 0,
         holeTimeoutMs = 0,
         template = '',
-        s3Endpoint = '',
         s3Region = '',
-        s3Bucket = '',
-        s3PathStyle = true,
+        s3Prefix = '',
+        dbPrefix = '',
+        dbAutoCreateTable = true,
+        dbDeleteBatchSize = 8,
+        dbPrefetchCount = 8,
+        dbPrefetchBytes = 4194304,
+        dbDisablePrefetch = false,
+        dbMaxOpenConns = 8,
+        dbMaxIdleConns = 4,
         frontAddress = '',
         frontPort = 0,
         xmux = undefined,
     ) {
         super();
-        this.remoteFolder = remoteFolder;
+        this.endpoint = endpoint;
         this.service = service;
         this.secrets = secrets;
         this.segmentBytes = segmentBytes;
@@ -847,13 +873,50 @@ class XDriveStreamSettings extends CommonClass {
         this.eagerWindowMs = eagerWindowMs;
         this.holeTimeoutMs = holeTimeoutMs;
         this.template = template;
-        this.s3Endpoint = s3Endpoint;
         this.s3Region = s3Region;
-        this.s3Bucket = s3Bucket;
-        this.s3PathStyle = s3PathStyle;
+        this.s3Prefix = s3Prefix;
+        this.dbPrefix = dbPrefix;
+        this.dbAutoCreateTable = dbAutoCreateTable;
+        this.dbDeleteBatchSize = dbDeleteBatchSize;
+        this.dbPrefetchCount = dbPrefetchCount;
+        this.dbPrefetchBytes = dbPrefetchBytes;
+        this.dbDisablePrefetch = dbDisablePrefetch;
+        this.dbMaxOpenConns = dbMaxOpenConns;
+        this.dbMaxIdleConns = dbMaxIdleConns;
         this.frontAddress = frontAddress;
         this.frontPort = frontPort;
         this.xmux = xmux;
+    }
+
+    static _normalizeLegacyS3(json = {}) {
+        let service = json.service ?? 'local';
+        if (service === 'Google Drive') service = 'google-drive';
+        let endpoint = json.endpoint ?? json.remoteFolder ?? '';
+        let s3Prefix = json.s3?.prefix ?? '';
+        if (service === 's3') {
+            if (!json.endpoint && json.s3?.endpoint) {
+                try {
+                    const u = new URL(json.s3.endpoint.trim());
+                    const bucket = (json.s3.bucket || '').trim().replace(/^\/+|\/+$/g, '');
+                    const pathStyle = json.s3.pathStyle ?? true;
+                    if (bucket) {
+                        if (pathStyle) {
+                            u.pathname = u.pathname.replace(/\/+$/, '') + '/' + bucket;
+                        } else if (!u.hostname.toLowerCase().startsWith(bucket.toLowerCase() + '.')) {
+                            u.host = bucket + '.' + u.host;
+                        }
+                    }
+                    endpoint = u.toString().replace(/\/+$/, '');
+                } catch (_) {
+                    endpoint = json.s3.endpoint.trim();
+                }
+            }
+            if (!s3Prefix && json.remoteFolder) {
+                s3Prefix = json.remoteFolder.trim().replace(/^\/+|\/+$/g, '');
+                if (endpoint === json.remoteFolder) endpoint = '';
+            }
+        }
+        return { service, endpoint, s3Prefix };
     }
 
     static fromJson(json = {}) {
@@ -867,9 +930,11 @@ class XDriveStreamSettings extends CommonClass {
         if (json.template) {
             template = typeof json.template === 'string' ? json.template : JSON.stringify(json.template, null, 2);
         }
+        const { service, endpoint, s3Prefix } = XDriveStreamSettings._normalizeLegacyS3(json);
+        const db = json.db || {};
         return new XDriveStreamSettings(
-            json.remoteFolder ?? '',
-            json.service ?? 'local',
+            endpoint,
+            service,
             secrets,
             json.segmentBytes ?? 1048576,
             json.flushIntervalMs ?? 500,
@@ -880,14 +945,24 @@ class XDriveStreamSettings extends CommonClass {
             json.eagerWindowMs ?? 0,
             json.holeTimeoutMs ?? 0,
             template,
-            json.s3?.endpoint ?? '',
             json.s3?.region ?? '',
-            json.s3?.bucket ?? '',
-            json.s3?.pathStyle ?? true,
+            s3Prefix,
+            db.prefix ?? '',
+            db.autoCreateTable ?? true,
+            db.deleteBatchSize ?? 8,
+            db.prefetchCount ?? 8,
+            db.prefetchBytes ?? 4194304,
+            db.disablePrefetch ?? false,
+            db.maxOpenConns ?? 8,
+            db.maxIdleConns ?? 4,
             json.frontAddress ?? '',
             json.frontPort ?? 0,
             json.xmux,
         );
+    }
+
+    get isDbRedis() {
+        return /^redis:\/\//i.test((this.endpoint || '').trim());
     }
 
     toJson() {
@@ -909,14 +984,32 @@ class XDriveStreamSettings extends CommonClass {
         let s3 = undefined;
         if (this.service === 's3') {
             s3 = {
-                endpoint: this.s3Endpoint || undefined,
                 region: this.s3Region || undefined,
-                bucket: this.s3Bucket || undefined,
-                pathStyle: this.s3PathStyle ?? true,
+                prefix: this.s3Prefix || undefined,
             };
+            if (!s3.region && !s3.prefix) s3 = undefined;
+        }
+        let db = undefined;
+        if (this.service === 'db') {
+            if (this.isDbRedis) {
+                if (this.dbPrefix) db = { prefix: this.dbPrefix };
+            } else {
+                db = {};
+                if (this.dbAutoCreateTable === false) db.autoCreateTable = false;
+                if (this.dbDeleteBatchSize && parseInt(this.dbDeleteBatchSize) !== 8) db.deleteBatchSize = parseInt(this.dbDeleteBatchSize);
+                if (this.dbDisablePrefetch) {
+                    db.disablePrefetch = true;
+                } else {
+                    if (this.dbPrefetchCount && parseInt(this.dbPrefetchCount) !== 8) db.prefetchCount = parseInt(this.dbPrefetchCount);
+                    if (this.dbPrefetchBytes && parseInt(this.dbPrefetchBytes) !== 4194304) db.prefetchBytes = parseInt(this.dbPrefetchBytes);
+                }
+                if (this.dbMaxOpenConns && parseInt(this.dbMaxOpenConns) !== 8) db.maxOpenConns = parseInt(this.dbMaxOpenConns);
+                if (this.dbMaxIdleConns && parseInt(this.dbMaxIdleConns) !== 4) db.maxIdleConns = parseInt(this.dbMaxIdleConns);
+                if (Object.keys(db).length === 0) db = undefined;
+            }
         }
         return {
-            remoteFolder: this.remoteFolder || undefined,
+            endpoint: this.endpoint || undefined,
             service: this.service,
             secrets: secrets,
             segmentBytes: this.segmentBytes ? parseInt(this.segmentBytes) : undefined,
@@ -929,6 +1022,7 @@ class XDriveStreamSettings extends CommonClass {
             holeTimeoutMs: this.holeTimeoutMs ? parseInt(this.holeTimeoutMs) : undefined,
             template: template,
             s3: s3,
+            db: db,
             xmux: this.xmux || undefined,
         };
     }
@@ -982,8 +1076,12 @@ class UdpMask extends CommonClass {
                 return { randRange: settings.randRange || '', client: Array.isArray(settings.client) ? settings.client : [], server: Array.isArray(settings.server) ? settings.server : [] };
             case 'noise':
                 return { randRange: settings.randRange || '', reset: settings.reset || 0, noise: Array.isArray(settings.noise) ? settings.noise : [], script: settings.script || '' };
-            case 'sudoku':
-                return { ascii: settings.ascii || '', customTable: settings.customTable || '', customTables: Array.isArray(settings.customTables) ? settings.customTables : [], paddingMin: settings.paddingMin || 0, paddingMax: settings.paddingMax || 0 };
+            case 'tsudoku':
+                return {
+                    password: settings.password || RandomUtil.randomUUID(),
+                    paddingRate: settings.paddingRate ?? 0,
+                    lowEntropy: !!settings.lowEntropy,
+                };
             case 'xicmp':
                 return {ip: settings.ip || '', id: settings.id ?? 0};
             case 'udpHop':
@@ -1032,8 +1130,12 @@ class UdpMask extends CommonClass {
 
     toJson() {
         let settings = this.settings;
-        if (this.type === 'sudoku') {
-            settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        if (this.type === 'tsudoku') {
+            const rate = Number(settings?.paddingRate);
+            const tsudoku = { password: (settings?.password || '').trim() };
+            if (!Number.isNaN(rate) && rate > 0) tsudoku.paddingRate = Math.min(1, rate);
+            if (settings?.lowEntropy) tsudoku.lowEntropy = true;
+            settings = tsudoku;
         } else if (this.type === 'xdns' && Array.isArray(settings?.domains)) {
             settings = {
                 ...settings,
@@ -1141,14 +1243,11 @@ class TcpMask extends CommonClass {
                 maxSplit: settings.maxSplit || '',
                 interval: settings.interval || ''
             };
-        } else if (type === 'sudoku') {
+        } else if (type === 'tsudoku') {
             return {
-                password: settings.password || '',
-                ascii: settings.ascii || '',
-                customTable: settings.customTable || '',
-                customTables: Array.isArray(settings.customTables) ? settings.customTables : [],
-                paddingMin: settings.paddingMin || 0,
-                paddingMax: settings.paddingMax || 0
+                password: settings.password || RandomUtil.randomUUID(),
+                paddingRate: settings.paddingRate ?? 0,
+                lowEntropy: !!settings.lowEntropy,
             };
         } else if (type === 'header-custom') {
             return {
@@ -1214,8 +1313,12 @@ class TcpMask extends CommonClass {
 
     toJson() {
         let settings = this.settings;
-        if (this.type === 'sudoku') {
-            settings = { ...settings, customTables: UdpMask.listToJson(settings.customTables) };
+        if (this.type === 'tsudoku') {
+            const rate = Number(settings?.paddingRate);
+            const tsudoku = { password: (settings?.password || '').trim() };
+            if (!Number.isNaN(rate) && rate > 0) tsudoku.paddingRate = Math.min(1, rate);
+            if (settings?.lowEntropy) tsudoku.lowEntropy = true;
+            settings = tsudoku;
         } else if (this.type === 'proxy-protocol') {
             settings = { version: Number(settings?.version) || 2 };
         } else if (this.type === 'xmc' && settings) {
@@ -2050,7 +2153,7 @@ class Outbound extends CommonClass {
         let urlParams = new URLSearchParams(params);
 
         // Create stream settings with hysteria network
-        let stream = new StreamSettings('hysteria', 'none');
+        let stream = new StreamSettings('hysteria', 'tls');
 
         // Set hysteria stream settings
         stream.hysteria.auth = password;
@@ -2777,7 +2880,7 @@ Outbound.VmessSettings = class extends CommonClass {
     }
 
     static fromJson(json = {}) {
-        if (!ObjectUtil.isArrEmpty(json.vnext)) {
+        if (Array.isArray(json.vnext) && json.vnext.length > 0) {
             const vnext = json.vnext[0] || {};
             const user = Array.isArray(vnext.users) && vnext.users.length > 0 ? vnext.users[0] : {};
             return new Outbound.VmessSettings(
@@ -2819,7 +2922,7 @@ Outbound.VLESSSettings = class extends CommonClass {
     }
 
     static fromJson(json = {}) {
-        const vnext = !ObjectUtil.isArrEmpty(json.vnext) ? json.vnext[0] : null;
+        const vnext = Array.isArray(json.vnext) && json.vnext.length > 0 ? json.vnext[0] : null;
         const user = vnext ? (Array.isArray(vnext.users) && vnext.users.length > 0 ? vnext.users[0] : {}) : json;
         return new Outbound.VLESSSettings(
             vnext ? vnext.address : json.address,

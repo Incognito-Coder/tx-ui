@@ -791,7 +791,7 @@
                                     <a-popover :overlay-class-name="themeSwitcher.currentTheme"
                                                placement="bottomRight"
                                                trigger="click"
-                                               v-if="(rule.sourceIP+rule.sourcePort+rule.vlessRoute+rule.network+rule.protocol+rule.attrs+rule.ip+rule.domain+rule.port).length>0">
+                                               v-if="(rule.sourceIP+rule.sourcePort+rule.vlessRoute+(rule.userLevel||'')+rule.network+rule.protocol+rule.attrs+rule.ip+rule.domain+rule.port).length>0">
                                         <template slot="content">
                                             <table cellpadding="2" style="max-width: 300px;">
                                                 <tr v-if="rule.sourceIP">
@@ -810,6 +810,12 @@
                                                     <td>VLESS Route</td>
                                                     <td>
                                                         <a-tag color="blue" v-for="r in rule.vlessRoute.split(',')">[[ r ]]</a-tag>
+                                                    </td>
+                                                </tr>
+                                                <tr v-if="rule.userLevel">
+                                                    <td>{{ i18n "pages.xray.rules.userLevel" }}</td>
+                                                    <td>
+                                                        <a-tag color="blue" v-for="r in String(rule.userLevel).split(',')">[[ r ]]</a-tag>
                                                     </td>
                                                 </tr>
                                                 <tr v-if="rule.network">
@@ -2428,44 +2434,41 @@
             },
             findOutboundAddress(o) {
                 if (!o || !o.settings) return null;
-                serverObj = null;
+                let serverObj = null;
+                const formatAddr = (addr, port) => {
+                    if (!addr) return null;
+                    return port !== undefined && port !== null && port !== '' ? `${addr}:${port}` : String(addr);
+                };
                 switch (o.protocol) {
                     case Protocols.VMess:
                     case Protocols.VLESS:
                         if (o.settings.address) {
-                            return [o.settings.address + ':' + o.settings.port];
+                            return [formatAddr(o.settings.address, o.settings.port)];
                         }
                         serverObj = o.settings.vnext;
                         break;
                     case Protocols.HTTP:
-                    case Protocols.MIXED:
+                    case Protocols.Socks:
                     case Protocols.Shadowsocks:
                     case Protocols.Trojan:
                         if (o.settings.address) {
-                            return [o.settings.address + ':' + o.settings.port];
+                            return [formatAddr(o.settings.address, o.settings.port)];
                         }
                         serverObj = o.settings.servers;
                         break;
-                    case Protocols.SOCKS:
-                        if (o.settings.address) {
-                            return [o.settings.address + ':' + o.settings.port];
-                        }
-                        serverObj = o.settings.servers;
-                        break;
+                    case Protocols.Hysteria:
                     case Protocols.Masque:
-                    case Protocols.MASQUE:
-                        if (o.settings.address) {
-                            return [o.settings.address + ':' + o.settings.port];
-                        }
-                        return null;
-                    case Protocols.DNS:
-                        return [o.settings?.address + ':' + o.settings?.port];
+                    case Protocols.DNS: {
+                        const addr = formatAddr(o.settings.address, o.settings.port);
+                        return addr ? [addr] : null;
+                    }
                     case Protocols.Wireguard:
-                        return (o.settings.peers || []).map(peer => peer.endpoint);
+                        return (o.settings.peers || []).map(peer => peer.endpoint).filter(Boolean);
                     default:
                         return null;
                 }
-                return serverObj ? serverObj.map(obj => obj.address + ':' + obj.port) : null;
+                if (!Array.isArray(serverObj) || serverObj.length === 0) return null;
+                return serverObj.map(obj => formatAddr(obj?.address, obj?.port)).filter(Boolean);
             },
             addOutbound() {
                 outModal.show({

@@ -725,12 +725,15 @@
                             <a-select-option value="google-drive">Google Drive</a-select-option>
                             <a-select-option value="template">template</a-select-option>
                             <a-select-option value="s3">s3 (Amazon S3 / S3-Compatible)</a-select-option>
+                            <a-select-option value="db">db (PostgreSQL / MySQL / Redis)</a-select-option>
                         </a-select>
                     </a-form-item>
-                    <a-form-item label='{{ i18n "pages.xray.xdrive.remoteFolder" }}'>
-                        <a-input placeholder="xray_drive_folder" v-model.trim="outbound.stream.xdrive.remoteFolder"></a-input>
+                    <a-form-item label='{{ i18n "pages.xray.xdrive.endpoint" }}'>
+                        <a-input
+                            :placeholder="outbound.stream.xdrive.service === 's3' ? 'https://s3.example.org/bucket' : (outbound.stream.xdrive.service === 'db' ? 'postgres://host/db/table | mysql://host/db/table | redis://host/0' : 'xray_drive_folder')"
+                            v-model.trim="outbound.stream.xdrive.endpoint"></a-input>
                     </a-form-item>
-                    <a-form-item v-if="outbound.stream.xdrive.service === 'google-drive' || outbound.stream.xdrive.service === 'Google Drive'">
+                    <a-form-item v-if="outbound.stream.xdrive.service === 'google-drive'">
                         <template slot="label">
                             <a-tooltip>
                                 <template slot="title">
@@ -743,17 +746,11 @@
                         <a-textarea :rows="3" placeholder="ClientID&#10;ClientSecret&#10;RefreshToken" v-model="outbound.stream.xdrive.secrets"></a-textarea>
                     </a-form-item>
                     <template v-if="outbound.stream.xdrive.service === 's3'">
-                        <a-form-item label='{{ i18n "pages.xray.xdrive.s3Endpoint" }}'>
-                            <a-input placeholder="https://s3.amazonaws.com" v-model.trim="outbound.stream.xdrive.s3Endpoint"></a-input>
-                        </a-form-item>
                         <a-form-item label='{{ i18n "pages.xray.xdrive.s3Region" }}'>
                             <a-input placeholder="us-east-1" v-model.trim="outbound.stream.xdrive.s3Region"></a-input>
                         </a-form-item>
-                        <a-form-item label='{{ i18n "pages.xray.xdrive.s3Bucket" }}'>
-                            <a-input placeholder="my-bucket" v-model.trim="outbound.stream.xdrive.s3Bucket"></a-input>
-                        </a-form-item>
-                        <a-form-item label='{{ i18n "pages.xray.xdrive.s3PathStyle" }}'>
-                            <a-switch v-model="outbound.stream.xdrive.s3PathStyle"></a-switch>
+                        <a-form-item label='{{ i18n "pages.xray.xdrive.s3Prefix" }}'>
+                            <a-input placeholder="xdrive" v-model.trim="outbound.stream.xdrive.s3Prefix"></a-input>
                         </a-form-item>
                         <a-form-item>
                             <template slot="label">
@@ -767,6 +764,50 @@
                             </template>
                             <a-textarea :rows="3" placeholder="AccessKeyID&#10;SecretAccessKey&#10;SessionToken (optional)" v-model="outbound.stream.xdrive.secrets"></a-textarea>
                         </a-form-item>
+                    </template>
+                    <template v-if="outbound.stream.xdrive.service === 'db'">
+                        <a-form-item>
+                            <template slot="label">
+                                <a-tooltip>
+                                    <template slot="title">
+                                        <span>{{ i18n "pages.xray.xdrive.dbSecretsDesc" }}</span>
+                                    </template>
+                                    {{ i18n "pages.xray.xdrive.secrets" }}
+                                    <a-icon type="question-circle"></a-icon>
+                                </a-tooltip>
+                            </template>
+                            <a-textarea :rows="2"
+                                :placeholder="outbound.stream.xdrive.isDbRedis ? 'Password (or Line 1: Username, Line 2: Password)' : 'Username&#10;Password'"
+                                v-model="outbound.stream.xdrive.secrets"></a-textarea>
+                        </a-form-item>
+                        <a-form-item v-if="outbound.stream.xdrive.isDbRedis" label='{{ i18n "pages.xray.xdrive.dbPrefix" }}'>
+                            <a-input placeholder="xdrive" v-model.trim="outbound.stream.xdrive.dbPrefix"></a-input>
+                        </a-form-item>
+                        <template v-else>
+                            <a-form-item label='{{ i18n "pages.xray.xdrive.dbAutoCreateTable" }}'>
+                                <a-switch v-model="outbound.stream.xdrive.dbAutoCreateTable"></a-switch>
+                            </a-form-item>
+                            <a-form-item label='{{ i18n "pages.xray.xdrive.dbDeleteBatchSize" }}'>
+                                <a-input-number :min="1" :max="64" placeholder="8" v-model.number="outbound.stream.xdrive.dbDeleteBatchSize"></a-input-number>
+                            </a-form-item>
+                            <a-form-item label='{{ i18n "pages.xray.xdrive.dbDisablePrefetch" }}'>
+                                <a-switch v-model="outbound.stream.xdrive.dbDisablePrefetch"></a-switch>
+                            </a-form-item>
+                            <template v-if="!outbound.stream.xdrive.dbDisablePrefetch">
+                                <a-form-item label='{{ i18n "pages.xray.xdrive.dbPrefetchCount" }}'>
+                                    <a-input-number :min="1" :max="32" placeholder="8" v-model.number="outbound.stream.xdrive.dbPrefetchCount"></a-input-number>
+                                </a-form-item>
+                                <a-form-item label='{{ i18n "pages.xray.xdrive.dbPrefetchBytes" }}'>
+                                    <a-input-number :min="1" :max="8388608" placeholder="4194304" v-model.number="outbound.stream.xdrive.dbPrefetchBytes"></a-input-number>
+                                </a-form-item>
+                            </template>
+                            <a-form-item label='{{ i18n "pages.xray.xdrive.dbMaxOpenConns" }}'>
+                                <a-input-number :min="1" :max="128" placeholder="8" v-model.number="outbound.stream.xdrive.dbMaxOpenConns"></a-input-number>
+                            </a-form-item>
+                            <a-form-item label='{{ i18n "pages.xray.xdrive.dbMaxIdleConns" }}'>
+                                <a-input-number :min="1" :max="128" placeholder="4" v-model.number="outbound.stream.xdrive.dbMaxIdleConns"></a-input-number>
+                            </a-form-item>
+                        </template>
                     </template>
                     <a-form-item label='{{ i18n "pages.xray.xdrive.template" }}' v-if="outbound.stream.xdrive.service === 'template'">
                         <a-textarea :rows="4" placeholder="{ ... }" v-model="outbound.stream.xdrive.template"></a-textarea>
@@ -838,7 +879,7 @@
                                 <a-select-option value="header-custom">Header Custom</a-select-option>
                                 <a-select-option value="fragment">Fragment</a-select-option>
                                 <a-select-option value="proxy-protocol">PROXY Protocol</a-select-option>
-                                <a-select-option value="sudoku">Sudoku</a-select-option>
+                                <a-select-option value="tsudoku">tSudoku</a-select-option>
                                 <a-select-option value="xmc">XMC (Minecraft)</a-select-option>
                                 <a-select-option value="filter">{{ i18n "pages.inbounds.stream.finalmask.filter" }}</a-select-option>
                             </a-select>
@@ -852,8 +893,8 @@
                         <template v-if="mask.type === 'proxy-protocol'">
                             {{ template "form/proxyProtocolFields" "mask" }}
                         </template>
-                        <template v-if="mask.type === 'sudoku'">
-                            {{ template "form/sudokuFields" "mask" }}
+                        <template v-if="mask.type === 'tsudoku'">
+                            {{ template "form/tsudokuFields" "mask" }}
                         </template>
                         <template v-if="mask.type === 'xmc'">
                             {{ template "form/xmcFields" "mask" }}
@@ -880,7 +921,7 @@
                                       @change="(type) => { mask.settings = mask._getDefaultSettings(type, {}); if(outbound.stream.network === 'kcp') { outbound.stream.kcp.mtu = type === 'xdns' ? 900 : 1350; } }"
                                       v-model="mask.type">
                                 <a-select-option value="salamander">Salamander</a-select-option>
-                                <a-select-option value="sudoku">Sudoku</a-select-option>
+                                <a-select-option value="tsudoku">tSudoku</a-select-option>
                                 <a-select-option value="noise">Noise</a-select-option>
                                 <a-select-option value="header-custom">Header Custom</a-select-option>
                                 <a-select-option value="udpHop">udpHop</a-select-option>
@@ -913,9 +954,9 @@
                         <template v-if="mask.type === 'xdns'">
                             {{ template "form/xdnsDomains" "mask" }}
                         </template>
-                        <!-- Settings for Sudoku -->
-                        <template v-if="mask.type === 'sudoku'">
-                            {{ template "form/sudokuFields" "mask" }}
+                        <!-- Settings for tSudoku -->
+                        <template v-if="mask.type === 'tsudoku'">
+                            {{ template "form/tsudokuFields" "mask" }}
                         </template>
                         <!-- Settings for Noise -->
                         <template v-if="mask.type === 'noise'">

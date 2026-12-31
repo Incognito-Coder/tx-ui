@@ -387,6 +387,9 @@ func NormalizeStreamSettings(stream map[string]interface{}) bool {
 	if xray.DropLegacyXHTTPSessionKeys(stream) {
 		changed = true
 	}
+	if xray.NormalizeXDriveLegacy(stream) {
+		changed = true
+	}
 	return changed
 }
 
