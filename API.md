@@ -560,7 +560,7 @@ Retrieve lightweight node metadata (names, addresses, status) for resolving remo
   "status": "online",
   "statusMessage": "",
   "xrayVersion": "26.12.31",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "up": 0,
   "down": 0,
   "onlineCount": 0,

@@ -5,17 +5,25 @@ All notable changes to **TX-UI** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v1.0.2] - 2026-12-31
 
 ### 🚀 Features & Enhancements
 - **Xray-core v26.12.31 Sync & Compatibility**:
-  - Upgraded `github.com/xtls/xray-core` from `v1.260327.1-0.20261222153708-cb0b20ee851d` (v26.12.22) to `v1.260327.1-0.20261231044821-b1ed35bdafa1` (v26.12.31), dropped unused `github.com/gorilla/websocket` indirect dependency, resynced `vendor/`, raised `minSupportedXrayVersion` to `26.12.31`, and updated `build.sh`, `build.ps1`, `DockerInit.sh`, `.github/workflows/release.yml`, `API.md`, `docs.html`, and all 13 locales.
+  - Require Xray-core `v26.12.31` or later (`minSupportedXrayVersion`, `build.sh`, `build.ps1`, `DockerInit.sh`, `.github/workflows/release.yml`, `API.md`, `docs.html`, and all 13 locales).
   - **Finalmask `tsudoku` (replacing removed `sudoku`)**: Replaced `sudoku` TCP/UDP mask models and forms (`inbound.js`, `outbound.js`, `stream_finalmask.html`, `stream_finalmask_fields.html`, `outbound.html`) with `tsudoku` (`password` UUID with generator button, `paddingRate` 0–1, `lowEntropy`) and 13-locale translations.
   - **XDRIVE `db` Backend & Unified Schema**: Added `db` storage backend (PostgreSQL, MySQL, Redis) with scheme-aware Redis (`db.prefix`) vs SQL (`autoCreateTable`, `deleteBatchSize`, `disablePrefetch`, `prefetchCount`, `prefetchBytes`, `maxOpenConns`, `maxIdleConns`) controls; migrated UI models and forms to unified `endpoint` and `s3.{region,prefix}`; and added `xray.NormalizeXDriveLegacy` in `xray/finalmask.go` (invoked from `NormalizeStreamSettings` and `internal/sub/subJsonService.go`) to migrate legacy `"Google Drive"` service aliases, `remoteFolder`, and `s3.{endpoint,bucket,pathStyle}`.
   - **Routing `userLevel`**: Added `userLevel` PortList matching field to `xray_rule_modal.html`, routing table info popover in `xray.html`, and all 13 locales.
 
 ### 🐛 Bug Fixes & Improvements
-- **Outbound Modal & Table Fixes**: Fixed `ObjectUtil.isArrEmpty` returning `false` for `null`/`undefined` (fixing `Outbound.VLESSSettings.fromJson` / `VmessSettings.fromJson` crash on flat outbounds), added missing `TlsStreamSettings.fromLinkParams` and set `security: 'tls'` in `Outbound.fromHysteriaLink`, and fixed `findOutboundAddress` in `xray.html` for `Protocols.Socks`, `Protocols.Hysteria`, and empty `DNS` addresses.
+- **Outbound Modal & Table Fixes**:
+  - Fixed `ObjectUtil.isArrEmpty` in `utils.js` returning `false` for `null`/`undefined` (fixing `Outbound.VLESSSettings.fromJson` / `VmessSettings.fromJson` crash on flat outbounds) and guarded `vnext` with `Array.isArray` checks in `outbound.js`.
+  - Added missing `TlsStreamSettings.fromLinkParams` and set `security: 'tls'` in `Outbound.fromHysteriaLink` so Hysteria2 link imports preserve `tlsSettings` (including `pinSHA256`, `sni`, `alpn`, `vcn`, `fp`, and `ech`).
+  - Fixed `findOutboundAddress` in `xray.html` for `Protocols.Socks` (was mismatched `Protocols.SOCKS`), added missing `Protocols.Hysteria`, removed undefined `Protocols.MIXED`, avoided `undefined:undefined` for empty `DNS` addresses, and guarded array/endpoint entries.
+
+### 🔧 Dependencies
+- Updated Go modules in `go.mod` / `go.sum` and synced `vendor/`:
+  - `github.com/xtls/xray-core`: `v1.260327.1-0.20261222153708-cb0b20ee851d` (v26.12.22) → `v1.260327.1-0.20261231044821-b1ed35bdafa1` (v26.12.31)
+  - Removed unused indirect `github.com/gorilla/websocket` (`v1.5.3`)
 
 ## [v1.0.1] - 2026-12-22
 
