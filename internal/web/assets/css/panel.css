@@ -3126,7 +3126,7 @@ html[data-theme="ultra-dark"] .ant-modal-content {
 }
 
 .ant-progress-inner {
-    background-color: var(--ui-surface-muted) !important;
+    background-color: var(--ui-border) !important;
     border-radius: 9999px !important;
     overflow: hidden;
 }
@@ -3157,8 +3157,12 @@ html[data-theme="ultra-dark"] .ant-progress-inner {
 }
 
 #content-layout .ant-progress-circle-trail {
-    stroke: rgba(0, 0, 0, 0.06);
+    stroke: var(--ui-border);
     transition: stroke 0.3s;
+}
+
+html:not(.dark) #content-layout .ant-progress-circle-trail {
+    stroke: var(--ui-border) !important;
 }
 
 .dark #content-layout .ant-progress-circle-trail {
