@@ -5,8 +5,8 @@ go 1.27.3
 require (
 	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20261116
 	github.com/gin-contrib/gzip v1.2.10
-	github.com/gin-contrib/sessions v1.1.4
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-contrib/sessions v1.1.7
+	github.com/gin-gonic/gin v1.13.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/goccy/go-json v0.12.0
 	github.com/google/uuid v1.6.0
