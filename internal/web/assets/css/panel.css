@@ -3125,18 +3125,22 @@ html[data-theme="ultra-dark"] .ant-modal-content {
     font-size: 12px;
 }
 
-.ant-progress-inner {
+.ant-progress-line .ant-progress-inner {
     background-color: var(--ui-border) !important;
     border-radius: 9999px !important;
     overflow: hidden;
 }
 
-.dark .ant-progress-inner {
+.dark .ant-progress-line .ant-progress-inner {
     background-color: rgba(255, 255, 255, 0.08) !important;
 }
 
-html[data-theme="ultra-dark"] .ant-progress-inner {
+html[data-theme="ultra-dark"] .ant-progress-line .ant-progress-inner {
     background-color: #1a1a1e !important;
+}
+
+.ant-progress-circle .ant-progress-inner {
+    background-color: transparent !important;
 }
 
 .ant-progress-bg {

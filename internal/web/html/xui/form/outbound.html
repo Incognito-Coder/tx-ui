@@ -777,7 +777,7 @@
                                 </a-tooltip>
                             </template>
                             <a-textarea :rows="2"
-                                :placeholder="outbound.stream.xdrive.isDbRedis ? 'Password (or Line 1: Username, Line 2: Password)' : 'Username&#10;Password'"
+                                :placeholder="outbound.stream.xdrive.isDbRedis ? 'Password (or Line 1: Username, Line 2: Password)' : 'Username\nPassword'"
                                 v-model="outbound.stream.xdrive.secrets"></a-textarea>
                         </a-form-item>
                         <a-form-item v-if="outbound.stream.xdrive.isDbRedis" label='{{ i18n "pages.xray.xdrive.dbPrefix" }}'>
