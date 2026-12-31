@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed `ObjectUtil.isArrEmpty` in `utils.js` returning `false` for `null`/`undefined` (fixing `Outbound.VLESSSettings.fromJson` / `VmessSettings.fromJson` crash on flat outbounds) and guarded `vnext` with `Array.isArray` checks in `outbound.js`.
   - Added missing `TlsStreamSettings.fromLinkParams` and set `security: 'tls'` in `Outbound.fromHysteriaLink` so Hysteria2 link imports preserve `tlsSettings` (including `pinSHA256`, `sni`, `alpn`, `vcn`, `fp`, and `ech`).
   - Fixed `findOutboundAddress` in `xray.html` for `Protocols.Socks` (was mismatched `Protocols.SOCKS`), added missing `Protocols.Hysteria`, removed undefined `Protocols.MIXED`, avoided `undefined:undefined` for empty `DNS` addresses, and guarded array/endpoint entries.
+- **Modal Rendering & UI Fixes**:
+  - Replaced decoded `&#10;` with `\n` inside the XDRIVE `db` `:placeholder` JS expression in `stream_xdrive.html` and `outbound.html`, fixing silent Vue template compile failures that broke `#inbound-modal` (Add/Edit Inbound) and `#out-modal` (Add/Edit Outbound).
+  - Fixed light-mode unfilled progress bar and dashboard gauge tracks in `panel.css` (using `var(--ui-border)` and overriding Ant Design Vue's `#f3f3f3` trail color via `html:not(.dark)`), scoped track backgrounds to `.ant-progress-line .ant-progress-inner`, and kept `.ant-progress-circle .ant-progress-inner` transparent in both light and dark themes.
+  - Aligned the Remark Model multi-select and separator select in `settings.html` using a flex layout (`gap: 8px`, `align-items: flex-start`) so both sit flush at `38px` and keep proper spacing in LTR and RTL.
 
 ### 🔧 Dependencies
 - Updated Go modules in `go.mod` / `go.sum` and synced `vendor/`:
