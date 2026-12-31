@@ -241,21 +241,22 @@
                                             </a-list-item-meta>
                                         </a-col>
                                         <a-col :lg="24" :xl="12">
-                                            <a-input-group style="width: 100%;">
+                                            <div style="display: flex; align-items: flex-start; gap: 8px; width: 100%;">
                                                 <a-select :dropdown-class-name="themeSwitcher.currentTheme"
                                                           mode="multiple"
-                                                          style="padding-right: .5rem; min-width: 80%; width: auto;"
+                                                          style="flex: 1 1 auto; min-width: 0;"
                                                           v-model="remarkModel">
                                                     <a-select-option :value="key" v-for="(value, key) in remarkModels">
                                                         [[ value ]]
                                                     </a-select-option>
                                                 </a-select>
-                                                <a-select :dropdown-class-name="themeSwitcher.currentTheme" style="width: 20%;"
+                                                <a-select :dropdown-class-name="themeSwitcher.currentTheme"
+                                                          style="flex: 0 0 20%; min-width: 64px;"
                                                           v-model="remarkSeparator">
                                                     <a-select-option :value="key" v-for="key in remarkSeparators">[[ key ]]
                                                     </a-select-option>
                                                 </a-select>
-                                            </a-input-group>
+                                            </div>
                                         </a-col>
                                     </a-row>
                                 </a-list-item>
