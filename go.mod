@@ -24,7 +24,7 @@ require (
 	github.com/valyala/fasthttp v1.82.0
 	github.com/xtls/xray-core v1.260327.1-0.20261231044821-b1ed35bdafa1
 	go.uber.org/atomic v1.12.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
